@@ -6,11 +6,10 @@
 //!
 //! Adapted from deadlocked's cheat/src/os/process.rs.
 
-use crate::log::{GlobalThrottleKey, GlobalThrottles, warn};
+use crate::log::{GlobalThrottles, warn};
 use bytemuck::Pod;
 use std::fs::{File, OpenOptions, read_dir};
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::AsRawFd;
 use std::path::PathBuf;
 
 thread_local! {
@@ -43,7 +42,7 @@ fn log_read_failure(throttle_key: u32, address: usize, length: usize, done: usiz
         err
     );
     READ_FAILURE_THROTTLES.with(|t| {
-        if t.borrow_mut().allow(throttle_key, 2) {
+        if t.allow(throttle_key, 2) {
             warn(&msg);
         }
     });
@@ -102,6 +101,7 @@ impl Process {
     }
 
     /// Read one aligned value via process_vm_readv.
+    #[cfg(unix)]
     pub fn read<T: Pod + Default>(&self, address: usize) -> T {
         let mut t = T::default();
         let buf = bytemuck::bytes_of_mut(&mut t);
@@ -123,7 +123,7 @@ impl Process {
             };
             if r <= 0 {
                 log_read_failure(
-                    GlobalThrottleKey::READ,
+                    0,
                     address + done,
                     buf.len() - done,
                     done,
@@ -136,6 +136,13 @@ impl Process {
         t
     }
 
+    #[cfg(not(unix))]
+    pub fn read<T: Pod + Default>(&self, address: usize) -> T {
+        let _ = address;
+        T::default()
+    }
+
+    #[cfg(unix)]
     pub fn read_vec(&self, address: usize, length: usize) -> Vec<u8> {
         let mut buf = vec![0u8; length];
 
@@ -154,7 +161,7 @@ impl Process {
             };
             if r <= 0 {
                 log_read_failure(
-                    GlobalThrottleKey::READ_VEC,
+                    1,
                     address + done,
                     buf.len() - done,
                     done,
@@ -167,6 +174,12 @@ impl Process {
         buf
     }
 
+    #[cfg(not(unix))]
+    pub fn read_vec(&self, address: usize, length: usize) -> Vec<u8> {
+        let _ = (address, length);
+        vec![0u8; length]
+    }
+
     /// Read a NUL-terminated string of at most `max` bytes.
     pub fn read_cstr(&self, address: usize, max: usize) -> String {
         let chunk = self.read_vec(address, max.min(1024));
@@ -175,7 +188,9 @@ impl Process {
     }
 
     /// Read a whole module's .text via the mem fd (sequential, large).
+    #[cfg(unix)]
     pub fn dump_module(&self, address: usize) -> Vec<u8> {
+        use std::os::unix::fs::AsRawFd;
         let size = self.module_size(address);
         let mut buf = vec![0u8; size];
         let got = unsafe {
@@ -192,6 +207,12 @@ impl Process {
             buf.clear();
         }
         buf
+    }
+
+    #[cfg(not(unix))]
+    pub fn dump_module(&self, address: usize) -> Vec<u8> {
+        let _ = address;
+        Vec::new()
     }
 
     /// Lowest r-* mapping of `name` in /proc/<pid>/maps.
@@ -359,8 +380,14 @@ impl Process {
         None
     }
 
+    #[cfg(unix)]
     pub fn is_alive(&self) -> bool {
         unsafe { libc::kill(self.pid, 0) == 0 }
+    }
+
+    #[cfg(not(unix))]
+    pub fn is_alive(&self) -> bool {
+        true
     }
 
     /// Scan /proc for a process whose comm matches `name`.

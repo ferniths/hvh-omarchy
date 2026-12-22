@@ -5,6 +5,7 @@
 //! one write+flush per line. A failed write is swallowed — the game
 //! must never die because the log is full.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -70,7 +71,7 @@ fn now_stamp() -> String {
 
 /// Write one log line. Never panics; a failed write is dropped.
 pub fn log(level: &str, msg: &str) {
-    let guard = match LOG.lock() {
+    let mut guard = match LOG.lock() {
         Ok(g) => g,
         Err(e) => {
             let _ = e;
@@ -100,28 +101,28 @@ pub fn error(msg: &str) {
 /// Kept as plain per-call-site state (a `Throttle` instance) so no
 /// global mutable state is needed on the hot path.
 pub struct Throttle {
-    last: Option<Instant>,
+    last: RefCell<Option<Instant>>,
 }
 
 impl Throttle {
     pub const fn new() -> Self {
-        Self { last: None }
+        Self { last: RefCell::new(None) }
     }
 
     /// Returns true if at least `secs` seconds have passed since the last
     /// allowed hit (or this is the first hit).
-    pub fn allow(&mut self, secs: u64) -> bool {
+    pub fn allow(&self, secs: u64) -> bool {
         let now = Instant::now();
-        match self.last {
+        match *self.last.borrow() {
             Some(last) => {
                 let ok = now.duration_since(last) >= Duration::from_secs(secs);
                 if ok {
-                    self.last = Some(now);
+                    *self.last.borrow_mut() = Some(now);
                 }
                 ok
             }
             None => {
-                self.last = Some(now);
+                *self.last.borrow_mut() = Some(now);
                 true
             }
         }
@@ -137,38 +138,32 @@ impl Default for Throttle {
 /// Static-keyed throttle table for call sites that can't own long-lived
 /// state (e.g. inside free functions in memory.rs). Keys are 0-31.
 pub struct GlobalThrottles {
-    times: [Option<Instant>; 32],
-}
-
-pub struct GlobalThrottleKey;
-
-impl GlobalThrottleKey {
-    pub const READ: u32 = 0;
-    pub const READ_VEC: u32 = 1;
+    times: RefCell<[Option<Instant>; 32]>,
 }
 
 impl GlobalThrottles {
     pub fn new() -> Self {
         Self {
-            times: std::array::from_fn(|_| None),
+            times: RefCell::new(std::array::from_fn(|_| None)),
         }
     }
 
-    pub fn allow(&mut self, key: u32, secs: u64) -> bool {
+    pub fn allow(&self, key: u32, secs: u64) -> bool {
         if key >= 32 {
             return true;
         }
         let now = Instant::now();
-        match self.times[key as usize] {
+        let mut times = self.times.borrow_mut();
+        match times[key as usize] {
             Some(last) => {
                 let ok = now.duration_since(last) >= Duration::from_secs(secs);
                 if ok {
-                    self.times[key as usize] = Some(now);
+                    times[key as usize] = Some(now);
                 }
                 ok
             }
             None => {
-                self.times[key as usize] = Some(now);
+                times[key as usize] = Some(now);
                 true
             }
         }

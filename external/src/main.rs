@@ -100,7 +100,7 @@ fn main() -> Result<(), Fatal> {
     };
     log::info(&format!("attached pid {pid}"));
 
-    let proc = Process::new(pid);
+    let mut proc = Process::new(pid);
     if proc.mem_error().is_some() {
         return Err(Fatal::Offsets(
             proc.mem_error().unwrap_or("mem access error").into(),
@@ -112,7 +112,7 @@ fn main() -> Result<(), Fatal> {
 
     let offsets_json = config_dir.parent().map(|p| p.join("offsets.json")).unwrap_or_else(|| PathBuf::from("offsets.json"));
     let last_json = config_dir.join("last.json");
-    let off = resolve_with_fallback(&proc, &offsets_json, &last_json)?;
+    let mut off = resolve_with_fallback(&proc, &offsets_json, &last_json)?;
     log::info(&format!("offsets resolved (version {})", off.version));
 
     // Persist the working table so the next run can fall back to it.
@@ -178,7 +178,7 @@ fn main() -> Result<(), Fatal> {
             last_heartbeat = Instant::now();
         }
 
-        bridge::publish(&map, &bridge);
+        bridge::publish(&mut map, &bridge);
     }
 
     bridge::remove_bridge();

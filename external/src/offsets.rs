@@ -10,7 +10,7 @@
 //! The result is a flat field-offset table keyed by logical name so the
 //! reader code never touches raw schema pointers.
 
-use crate::log::{error, info, warn};
+use crate::log::{error, info};
 use crate::memory::Process;
 use serde::{Deserialize, Serialize};
 
@@ -85,11 +85,11 @@ impl SchemaCache {
 ///   +0x08 class name ptr, +0x24 field count (i16), +0x20 size (i32),
 ///   +0x30 fields vector, each 0x20: name ptr at +0, offset i32 at +0x10.
 fn read_class_fields(p: &Process, addr: u32) -> (String, u32, Vec<(String, u32)>) {
-    let name_ptr = p.read::<u32>(addr + 0x08);
+    let name_ptr = p.read::<u32>((addr + 0x08) as usize);
     let name = p.read_cstr(name_ptr as usize, 128);
-    let field_count = p.read::<i16>(addr + 0x24) as usize;
-    let size = p.read::<i32>(addr + 0x20) as u32;
-    let fields_vec = p.read::<u32>(addr + 0x30);
+    let field_count = p.read::<i16>((addr + 0x24) as usize) as usize;
+    let size = p.read::<i32>((addr + 0x20) as usize) as u32;
+    let fields_vec = p.read::<u32>((addr + 0x30) as usize);
 
     let mut fields = Vec::new();
     for i in 0..field_count {
@@ -111,8 +111,7 @@ fn read_class_fields(p: &Process, addr: u32) -> (String, u32, Vec<(String, u32)>
 pub fn build_schema_cache(p: &Process, schema_lib: u32) -> Option<SchemaCache> {
     let schema_system = p
         .module_base("libschemasystem.so")?
-        .try_into()
-        .ok()?;
+        as u32;
     // The schema-system global lives at a known pattern inside the lib.
     // ponytail: use a fixed pattern; re-dump on breakage.
     let _ = schema_lib;
@@ -259,6 +258,31 @@ fn log_nonzero_keys(t: &OffsetsTable) {
     check!(bone_count, "bone_count");
     check!(anim_state, "anim_state");
     check!(schema_class_names, "schema_class_names");
+}
+
+fn merge_json(dst: &mut OffsetsTable, src: OffsetsTable) {
+    macro_rules! fill {
+        ($f:ident) => {
+            if src.$f != 0 {
+                dst.$f = src.$f;
+            }
+        };
+    }
+    fill!(player_controller);
+    fill!(player_pawn);
+    fill!(local_player_controller);
+    fill!(entity_list);
+    fill!(team_num);
+    fill!(life_state);
+    fill!(health);
+    fill!(armor);
+    fill!(origin);
+    fill!(scene_node);
+    fill!(yaw);
+    fill!(weapon);
+    fill!(bone_count);
+    fill!(anim_state);
+    fill!(schema_class_names);
 }
 
 fn try_schema(p: &Process) -> Result<SchemaCache, String> {

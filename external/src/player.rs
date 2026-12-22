@@ -127,7 +127,7 @@ pub fn read_players(p: &Process, off: &OffsetsTable) -> Players {
             && e.vel == [0.0; 3]
         {
             ENEMY_WARN_THROTTLE.with(|t| {
-                if t.borrow_mut().allow(5) {
+                if t.allow(5) {
                     warn(&format!(
                         "player: enemy slot {} has pos/vel zero but health {} — bridge is half-fed",
                         e.slot, e.health

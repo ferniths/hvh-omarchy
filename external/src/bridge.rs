@@ -5,12 +5,11 @@
 //! a 100 Hz writer/reader pair because the reader (libhvh.so) copies the
 //! struct into a local snapshot before consuming it and validates magic.
 
-use crate::log::{Throttle, error, info, warn};
+use crate::log::{Throttle, error, info};
 use memmap2::MmapMut;
 use shared::{BRIDGE_MAGIC, BRIDGE_SHM_NAME, BRIDGE_VERSION, HvHvBridge, MAX_ENEMIES};
 use std::fs::OpenOptions;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 use thiserror::Error;
 
 thread_local! {
@@ -82,7 +81,7 @@ pub fn remove_bridge() {
 
 /// Copy a full bridge frame into the mapping. `b` is a stack-allocated frame
 /// built up for this tick; the memcpy is the publish boundary.
-pub fn publish(map: &MmapMut, b: &HvHvBridge) {
+pub fn publish(map: &mut MmapMut, b: &HvHvBridge) {
     assert_eq!(
         map.len(),
         std::mem::size_of::<HvHvBridge>(),
@@ -107,7 +106,7 @@ pub fn publish(map: &MmapMut, b: &HvHvBridge) {
         // Log magic/version mismatch after first write (throttled).
         if (*base).magic != BRIDGE_MAGIC || (*base).version != BRIDGE_VERSION {
             BRIDGE_MAGIC_WARN_THROTTLE.with(|t| {
-                if t.borrow_mut().allow(5) {
+                if t.allow(5) {
                     error(&format!(
                         "bridge: magic/version mismatch after first write — magic {:#X} (expected {:#X}), version {} (expected {})",
                         (*base).magic, BRIDGE_MAGIC, (*base).version, BRIDGE_VERSION
@@ -169,6 +168,7 @@ pub fn build_frame(players: &crate::player::Players, prev: &HvHvBridge) -> HvHvB
                 resolved_yaw: 0.0,
                 resolver_mode: 0,
                 resolver_locked: 0,
+                pad: 0,
             };
         }
     }
@@ -186,6 +186,7 @@ static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 /// sets an async-signal-safe AtomicBool (no std::fs in the handler — that's
 /// async-signal-unsafe), so raw libc is the laziest correct path and avoids
 /// nix API drift.
+#[cfg(unix)]
 pub fn install_signal_handlers() -> bool {
     extern "C" fn handler(_sig: libc::c_int) {
         SHUTDOWN.store(true, Ordering::SeqCst);
@@ -202,6 +203,11 @@ pub fn install_signal_handlers() -> bool {
         let _ = (prev_int, prev_term);
         r_int == 0 && r_term == 0
     }
+}
+
+#[cfg(not(unix))]
+pub fn install_signal_handlers() -> bool {
+    false
 }
 
 pub fn should_shutdown() -> bool {
