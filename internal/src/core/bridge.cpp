@@ -36,14 +36,18 @@ HvHvBridge* open_bridge() {
     }
     int fd = ::open("/dev/shm/hvh_bridge", O_RDWR);
     if (fd < 0) {
-        LOG("bridge: /dev/shm/hvh_bridge not present; using fallback");
+        if (logger::log_throttle("bridge_open_fallback", 5000)) {
+            LOGW("bridge: no /dev/shm/hvh_bridge, using fallback");
+        }
         return &g_fallback;
     }
     size_t sz = sizeof(HvHvBridge);
     void* m = ::mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     ::close(fd);
     if (m == MAP_FAILED) {
-        LOG("bridge: mmap failed; using fallback");
+        if (logger::log_throttle("bridge_mmap_fallback", 5000)) {
+            LOGW("bridge: mmap failed; using fallback");
+        }
         return &g_fallback;
     }
     g_map = (HvHvBridge*)m;
@@ -62,6 +66,20 @@ void read_bridge(BridgeSnapshot& out) {
     // struct copy is the tear-window guard.
     out.magic          = b->magic;
     out.version        = b->version;
+
+    static bool s_logged_ready = false;
+    if (!s_logged_ready &&
+        b->magic == BRIDGE_MAGIC && b->version == BRIDGE_VERSION &&
+        b->ready != 0) {
+        s_logged_ready = true;
+        LOG("bridge: external online, ready frame received (magic=0x%x ver=%u)",
+            b->magic, b->version);
+    } else if (!s_logged_ready &&
+               (b->magic != BRIDGE_MAGIC || b->version != BRIDGE_VERSION) &&
+               logger::log_throttle("bridge_bad_magic_version", 5000)) {
+        LOGW("bridge: bad magic 0x%x or version %u", b->magic, b->version);
+    }
+
     out.ready          = b->ready;
     out.tick           = b->tick;
     out.local_tickbase = b->local_tickbase;

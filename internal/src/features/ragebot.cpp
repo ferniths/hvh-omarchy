@@ -112,6 +112,12 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
         return;
     }
 
+    // Target acquired: log the slot + distance, throttled so a
+    // held-down attack doesn't flood the beta log.
+    if (logger::log_throttle("ragebot_target_selected", 2000)) {
+        LOG("ragebot: target slot=%d dist=%.1f", best_idx, best_dist);
+    }
+
     // Silent-aim angles: the wire viewangles the server should carry.
     const f32 yaw   = std::atan2f(best_aim.y - me.y, best_aim.x - me.x) * RAD2DEG;
     const f32 dist_xy = std::hypotf(best_aim.x - me.x, best_aim.y - me.y);

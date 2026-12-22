@@ -6,11 +6,16 @@
 //!
 //! Adapted from deadlocked's cheat/src/os/process.rs.
 
+use crate::log::{GlobalThrottles, warn};
 use bytemuck::Pod;
 use std::fs::{File, OpenOptions, read_dir};
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
+
+thread_local! {
+    static READ_FAILURE_THROTTLES: GlobalThrottles = GlobalThrottles::new();
+}
 
 /// Libraries whose combined ranges define the "valid data window". Reads
 /// outside it are treated as corrupt — the caller must sanity-check.
@@ -23,6 +28,26 @@ const CS2_LIBS: &[&str] = &[
     "libschemasystem.so",
     "libvphysics2.so",
 ];
+
+fn log_read_failure(throttle_key: u32, address: usize, length: usize, done: usize, r: libc::ssize_t) {
+    let err = std::io::Error::last_os_error();
+    let msg = format!(
+        "process_vm_readv failed pid={} key={} addr={:#x} len={} done={} ret={} errno={} ({})",
+        std::process::id(),
+        throttle_key,
+        address,
+        length,
+        done,
+        r,
+        err.raw_os_error().unwrap_or(-1),
+        err
+    );
+    READ_FAILURE_THROTTLES.with(|t| {
+        if t.borrow_mut().allow(throttle_key, 2) {
+            warn(&msg);
+        }
+    });
+}
 
 pub struct Process {
     pub pid: i32,
@@ -97,6 +122,13 @@ impl Process {
                 libc::process_vm_readv(self.pid, &local, 1, &remote, 1, 0)
             };
             if r <= 0 {
+                log_read_failure(
+                    GlobalThrottleKey::READ,
+                    address + done,
+                    buf.len() - done,
+                    done,
+                    r,
+                );
                 break;
             }
             done += r as usize;
@@ -121,6 +153,13 @@ impl Process {
                 libc::process_vm_readv(self.pid, &local, 1, &remote, 1, 0)
             };
             if r <= 0 {
+                log_read_failure(
+                    GlobalThrottleKey::READ_VEC,
+                    address + done,
+                    buf.len() - done,
+                    done,
+                    r,
+                );
                 break;
             }
             done += r as usize;

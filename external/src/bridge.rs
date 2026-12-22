@@ -5,11 +5,19 @@
 //! a 100 Hz writer/reader pair because the reader (libhvh.so) copies the
 //! struct into a local snapshot before consuming it and validates magic.
 
+use crate::log::{Throttle, error, info, warn};
 use memmap2::MmapMut;
 use shared::{BRIDGE_MAGIC, BRIDGE_SHM_NAME, BRIDGE_VERSION, HvHvBridge, MAX_ENEMIES};
 use std::fs::OpenOptions;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use thiserror::Error;
+
+thread_local! {
+    static BRIDGE_READY_LOGGED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static BRIDGE_MAGIC_LOGGED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static BRIDGE_MAGIC_WARN_THROTTLE: Throttle = Throttle::new();
+}
 
 #[derive(Error, Debug)]
 pub enum BridgeError {
@@ -30,6 +38,26 @@ pub fn open_bridge() -> Result<MmapMut, BridgeError> {
 
     let map = MmapMut::map_mut(&f)?;
 
+    // Log inode and size when the bridge is created/mapped.
+    if let Ok(md) = f.metadata() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            info(&format!(
+                "bridge: created {} (inode {}) size {} bytes",
+                BRIDGE_SHM_NAME, md.ino(), md.len()
+            ));
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = md;
+            info(&format!(
+                "bridge: created {} size {} bytes",
+                BRIDGE_SHM_NAME, len
+            ));
+        }
+    }
+
     // Only touch magic/version when the slot is fresh so we don't race a
     // second external instance that is mid-publish.
     unsafe {
@@ -37,6 +65,10 @@ pub fn open_bridge() -> Result<MmapMut, BridgeError> {
         if (*base).magic != BRIDGE_MAGIC {
             let fresh = HvHvBridge::new();
             std::ptr::write(base, fresh);
+            info(&format!(
+                "bridge: slot was stale (magic {:#X}), reset to fresh frame (magic {:#X})",
+                (*base).magic, BRIDGE_MAGIC
+            ));
         }
     }
     Ok(map)
@@ -45,6 +77,7 @@ pub fn open_bridge() -> Result<MmapMut, BridgeError> {
 /// Remove the bridge file (called on SIGINT/SIGTERM).
 pub fn remove_bridge() {
     let _ = std::fs::remove_file(BRIDGE_SHM_NAME);
+    info(&format!("bridge: removed {}", BRIDGE_SHM_NAME));
 }
 
 /// Copy a full bridge frame into the mapping. `b` is a stack-allocated frame
@@ -56,9 +89,36 @@ pub fn publish(map: &MmapMut, b: &HvHvBridge) {
         "bridge mapping size mismatch"
     );
     unsafe {
+        let base = map.as_mut_ptr() as *mut HvHvBridge;
+
+        // Log ready 0 -> 1 transition once.
+        if b.ready != 0 && (*base).ready == 0 {
+            BRIDGE_READY_LOGGED.with(|r| {
+                if !r.get() {
+                    info(&format!(
+                        "bridge: ready transition 0 -> {}",
+                        b.ready
+                    ));
+                    r.set(true);
+                }
+            });
+        }
+
+        // Log magic/version mismatch after first write (throttled).
+        if (*base).magic != BRIDGE_MAGIC || (*base).version != BRIDGE_VERSION {
+            BRIDGE_MAGIC_WARN_THROTTLE.with(|t| {
+                if t.borrow_mut().allow(5) {
+                    error(&format!(
+                        "bridge: magic/version mismatch after first write — magic {:#X} (expected {:#X}), version {} (expected {})",
+                        (*base).magic, BRIDGE_MAGIC, (*base).version, BRIDGE_VERSION
+                    ));
+                }
+            });
+        }
+
         std::ptr::copy_nonoverlapping(
             b as *const HvHvBridge,
-            map.as_mut_ptr() as *mut HvHvBridge,
+            base,
             1,
         );
     }

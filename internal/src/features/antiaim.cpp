@@ -128,6 +128,20 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     auto& aa = s.antiaim;
     if (!aa.enabled || !b.ready) return;
 
+    // One line when the active AA mode changes, so the beta log shows
+    // which mode the menu is actually driving. Throttled as insurance
+    // against a menu toggle that flips every tick.
+    {
+        static u32 s_last_mode = 0xFFFFFFFFu;
+        if (aa.mode != s_last_mode) {
+            s_last_mode = aa.mode;
+            if (logger::log_throttle("antiaim_mode_change", 5000)) {
+                LOG("antiaim: mode changed to %u (pitch_mode=%u)",
+                    aa.mode, aa.pitch_mode);
+            }
+        }
+    }
+
     // The "real" yaw this tick: the silent-aim if the ragebot fired, else
     // the local wire viewangles. This is what on-shot reverts to.
     const f32 real_yaw   = (cmd.silent_aim_fired != 0.0f) ? cmd.silent_aim[1] : cmd.viewangles[1];

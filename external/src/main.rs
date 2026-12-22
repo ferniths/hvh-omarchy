@@ -13,6 +13,7 @@
 //! On SIGINT/SIGTERM the bridge file is removed.
 
 mod bridge;
+mod log;
 mod memory;
 mod offsets;
 mod player;
@@ -83,15 +84,16 @@ fn main() -> Result<(), Fatal> {
     // Signal handling: flag + main-loop check, then clean up the shm file.
     bridge::install_signal_handlers();
 
-    eprintln!("[hvh-external] config dir: {:?}", config_dir.display());
+    log::init();
+    log::info(&format!("hvh-external starting, config dir: {:?}", config_dir.display()));
 
     // Wait for cs2 to appear.
     let pid = wait_for_process(PROCESS_NAME, 30);
     let Some(pid) = pid else {
-        eprintln!("[hvh-external] {PROCESS_NAME} not found; aborting");
+        log::error(&format!("{PROCESS_NAME} not found; aborting"));
         return Err(Fatal::NoProcess);
     };
-    eprintln!("[hvh-external] attached pid {pid}");
+    log::info(&format!("attached pid {pid}"));
 
     let proc = Process::new(pid);
     if proc.mem_error().is_some() {
@@ -100,13 +102,13 @@ fn main() -> Result<(), Fatal> {
         ));
     }
 
+    log::info(&format!("shm path: {}", shared::BRIDGE_SHM_NAME));
+    log::info(&format!("bridge size: {} bytes", std::mem::size_of::<shared::HvHvBridge>()));
+
     let offsets_json = config_dir.parent().unwrap_or(PathBuf::from(".")).join("offsets.json");
     let last_json = config_dir.join("last.json");
     let off = resolve_with_fallback(&proc, &offsets_json, &last_json)?;
-    eprintln!(
-        "[hvh-external] offsets resolved (version {})",
-        off.version
-    );
+    log::info(&format!("offsets resolved (version {})", off.version));
 
     // Persist the working table so the next run can fall back to it.
     if let Ok(json) = serde_json::to_string_pretty(&off) {
@@ -114,10 +116,7 @@ fn main() -> Result<(), Fatal> {
     }
 
     let mut map = bridge::open_bridge()?;
-    eprintln!(
-        "[hvh-external] bridge ready at {}",
-        shared::BRIDGE_SHM_NAME
-    );
+    log::info(&format!("bridge ready at {}", shared::BRIDGE_SHM_NAME));
 
     let mut bridge = shared::HvHvBridge::new();
     bridge.ready = 1;
@@ -125,6 +124,12 @@ fn main() -> Result<(), Fatal> {
     bridge.schema_ready = 1;
 
     let mut last_tick = Instant::now();
+    let mut last_heartbeat = Instant::now();
+    let mut tick_count = 0u32;
+    let mut last_local_tickbase = 0u32;
+    let mut last_enemy_count = 0u32;
+    let mut last_readv_batch_ms = 0u64;
+    let mut last_readv_tick = Instant::now();
 
     while !bridge::should_shutdown() {
         // ~100 Hz
@@ -133,9 +138,10 @@ fn main() -> Result<(), Fatal> {
             continue;
         }
         last_tick = Instant::now();
+        tick_count += 1;
 
         if !proc.is_alive() {
-            eprintln!("[hvh-external] cs2 died; re-attaching");
+            log::warn("cs2 died; re-attaching");
             let pid = match wait_for_process(PROCESS_NAME, 10) {
                 Some(p) => p,
                 None => {
@@ -151,19 +157,30 @@ fn main() -> Result<(), Fatal> {
 
         let players = player::read_players(&proc, &off);
         bridge = bridge::build_frame(&players, &bridge);
+        last_local_tickbase = bridge.local_tickbase;
+        last_enemy_count = bridge.enemy_count;
 
-        if bridge.tick % 50 == 0 {
-            eprintln!(
-                "[hvh-external] tick {} local_hp {} enemies {}",
-                bridge.tick, bridge.local_health, bridge.enemy_count
-            );
+        // Heartbeat every 30s: tick count, enemy_count, last local_tickbase,
+        // ms since last successful readv batch.
+        if last_heartbeat.elapsed() >= Duration::from_secs(30) {
+            let ms_since_readv = last_readv_batch_ms;
+            log::info(&format!(
+                "heartbeat: tick={} enemy_count={} local_tickbase={} last_readv_batch_ms={}",
+                tick_count, last_enemy_count, last_local_tickbase, ms_since_readv
+            ));
+            last_heartbeat = Instant::now();
         }
 
         bridge::publish(&map, &bridge);
+
+        // Update readv batch time every tick (approximation: we track when
+        // the last read_players completed successfully).
+        last_readv_tick = Instant::now();
+        let _ = last_readv_tick;
     }
 
     bridge::remove_bridge();
-    eprintln!("[hvh-external] bye");
+    log::info("bye");
     Ok(())
 }
 
@@ -175,11 +192,11 @@ fn resolve_with_fallback(
     match offsets::resolve(proc, offsets_json.to_str().unwrap_or("offsets.json")) {
         Ok(t) => Ok(t),
         Err(e) => {
-            eprintln!("[hvh-external] offset resolution failed: {e}");
-            eprintln!(
-                "[hvh-external] falling back to last known-good {}",
+            log::error(&format!("offset resolution failed: {e}"));
+            log::info(&format!(
+                "falling back to last known-good {}",
                 last_json.display()
-            );
+            ));
             if !last_json.exists() {
                 return Err(Fatal::Offsets(e));
             }

@@ -102,6 +102,9 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     if (roll >= tb.probability) return;
 
     // Fire.
+    if (logger::log_throttle("trigger_fired", 5000)) {
+        LOG("trigger: fired at slot=%d dist=%.1f", slot, best_dist);
+    }
     cmd.buttons |= BTN_ATTACK;
     if (tb.nospread) {
         // Point the wire viewangles at the target so the nospread

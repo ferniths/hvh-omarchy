@@ -10,6 +10,7 @@
 //! The result is a flat field-offset table keyed by logical name so the
 //! reader code never touches raw schema pointers.
 
+use crate::log::{error, info, warn};
 use crate::memory::Process;
 use serde::{Deserialize, Serialize};
 
@@ -132,53 +133,132 @@ pub fn resolve(p: &Process, json_fallback: &str) -> Result<OffsetsTable, String>
         .module_base("libclient.so")
         .ok_or_else(|| "libclient.so not found in target".to_string())?;
 
+    info(&format!(
+        "offsets: libclient.so at {:#X}",
+        client as u32
+    ));
+
     let mut t = OffsetsTable::default();
     t.version = 1;
     t.libclient = client as u32;
 
     // Try the schema walk for the interesting fields.
-    if let Ok(schema) = try_schema(p) {
-        if let Some(oc) = schema.field("CCSPlayerController", "m_iHealth") {
-            t.health = oc;
+    match try_schema(p) {
+        Ok(schema) => {
+            info(&format!(
+                "offsets: schema walk loaded {} classes",
+                schema.classes.len()
+            ));
+            if let Some(oc) = schema.field("CCSPlayerController", "m_iHealth") {
+                t.health = oc;
+                info(&format!(
+                    "offsets: CCSPlayerController.m_iHealth = {:#X}",
+                    oc
+                ));
+            } else {
+                info(&format!(
+                    "offsets: CCSPlayerController.m_iHealth not found (empty schema cache)"
+                ));
+            }
+            // fill the rest lazily — the reader treats missing fields as 0
+            // and skips that datum, which is the graceful path.
         }
-        // fill the rest lazily — the reader treats missing fields as 0
-        // and skips that datum, which is the graceful path.
-        let _ = schema;
+        Err(e) => {
+            info(&format!("offsets: schema walk unavailable: {e}"));
+        }
     }
 
     // Overlay whatever the JSON table knows (it may have more filled in).
-    if let Ok(json) = std::fs::read_to_string(json_fallback) {
-        if let Ok(tbl) = serde_json::from_str::<OffsetsTable>(&json) {
-            merge_json(&mut t, tbl);
+    match std::fs::read_to_string(json_fallback) {
+        Ok(json) => {
+            info(&format!(
+                "offsets: loaded {} bytes from {json_fallback}",
+                json.len()
+            ));
+            match serde_json::from_str::<OffsetsTable>(&json) {
+                Ok(tbl) => {
+                    let count = count_nonzero_fields(&tbl);
+                    info(&format!(
+                        "offsets: parsed JSON table with {count} nonzero fields from {json_fallback}"
+                    ));
+                    log_nonzero_keys(&tbl);
+                    if count > 0 {
+                        merge_json(&mut t, tbl);
+                    } else {
+                        error(&format!(
+                            "offsets: no usable offset source — running with defaults; entity reads will be zero"
+                        ));
+                        info(&format!(
+                            "offsets: JSON table {json_fallback} is an all-zero placeholder"
+                        ));
+                    }
+                }
+                Err(e) => {
+                    error(&format!(
+                        "offsets: failed to parse JSON {json_fallback}: {e}"
+                    ));
+                }
+            }
+        }
+        Err(e) => {
+            error(&format!(
+                "offsets: cannot read {json_fallback}: {e}"
+            ));
         }
     }
 
     Ok(t)
 }
 
-fn merge_json(dst: &mut OffsetsTable, src: OffsetsTable) {
-    macro_rules! fill {
-        ($f:ident) => {
-            if src.$f != 0 {
-                dst.$f = src.$f;
+fn count_nonzero_fields(t: &OffsetsTable) -> usize {
+    [
+        t.player_controller,
+        t.player_pawn,
+        t.local_player_controller,
+        t.entity_list,
+        t.team_num,
+        t.life_state,
+        t.health,
+        t.armor,
+        t.origin,
+        t.scene_node,
+        t.yaw,
+        t.weapon,
+        t.bone_count,
+        t.anim_state,
+        t.schema_class_names,
+    ]
+    .iter()
+    .filter(|&&v| v != 0)
+    .count()
+}
+
+fn log_nonzero_keys(t: &OffsetsTable) {
+    macro_rules! check {
+        ($f:ident, $name:literal) => {
+            if t.$f != 0 {
+                info(&format!(
+                    "offsets: {} = {:#X}",
+                    $name, t.$f
+                ));
             }
         };
     }
-    fill!(player_controller);
-    fill!(player_pawn);
-    fill!(local_player_controller);
-    fill!(entity_list);
-    fill!(team_num);
-    fill!(life_state);
-    fill!(health);
-    fill!(armor);
-    fill!(origin);
-    fill!(scene_node);
-    fill!(yaw);
-    fill!(weapon);
-    fill!(bone_count);
-    fill!(anim_state);
-    fill!(schema_class_names);
+    check!(player_controller, "player_controller");
+    check!(player_pawn, "player_pawn");
+    check!(local_player_controller, "local_player_controller");
+    check!(entity_list, "entity_list");
+    check!(team_num, "team_num");
+    check!(life_state, "life_state");
+    check!(health, "health");
+    check!(armor, "armor");
+    check!(origin, "origin");
+    check!(scene_node, "scene_node");
+    check!(yaw, "yaw");
+    check!(weapon, "weapon");
+    check!(bone_count, "bone_count");
+    check!(anim_state, "anim_state");
+    check!(schema_class_names, "schema_class_names");
 }
 
 fn try_schema(p: &Process) -> Result<SchemaCache, String> {

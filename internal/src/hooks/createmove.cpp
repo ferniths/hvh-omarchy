@@ -22,6 +22,7 @@
 #include "features/resolver.hpp"
 #include "features/exploits.hpp"
 #include "features/trigger.hpp"
+#include "schema.hpp"
 
 namespace hvh {
 
@@ -39,6 +40,36 @@ void createmove_shim(void* self, void* cmd) {
 
     g_ref = build_usercmd_ref(cmd);
 
+    // First-call hook-liveness probe: log once so a beta log confirms the
+    // shim is receiving usercmds at all.
+    {
+        static bool s_logged_hook_live = false;
+        if (!s_logged_hook_live) {
+            s_logged_hook_live = true;
+            LOG("createmove: hook live, cmd=%p b.ready=%d",
+                cmd, b.ready ? 1 : 0);
+        }
+    }
+
+    // Torn/zero usercmd heuristic: all wire viewangles zero while the
+    // bridge is ready usually means the consumer handed us a zeroed
+    // usercmd (or our offset slots are wrong). Throttled to avoid a
+    // per-tick log storm.
+    if (b.ready &&
+        g_ref.viewangles[0] == 0.0f &&
+        g_ref.viewangles[1] == 0.0f &&
+        g_ref.viewangles[2] == 0.0f &&
+        logger::log_throttle("createmove_zero_viewangles", 2000)) {
+        LOGW("createmove: zero viewangles with bridge ready (torn/zero usercmd?)");
+    }
+
+    // Schema-layer liveness, throttled to 10s so a dead schema system is
+    // visible in the log without spamming. Test ready() first so the
+    // throttle window is only consumed when we actually log.
+    if (!schema::ready() && logger::log_throttle("createmove_schema_offline", 10000)) {
+        LOGW("createmove: schema layer offline; entity offsets degraded");
+    }
+
     // Feature pipeline, in order. The resolver decides each enemy's real
     // yaw first so the ragebot can aim at the resolved angle; antiaim runs
     // after ragebot so it can overwrite the wire angle with a desync (or
@@ -49,6 +80,21 @@ void createmove_shim(void* self, void* cmd) {
     features::antiaim::run(g_ref, b, settings());
     features::exploits::run(g_ref, b, settings());
     features::trigger::run(g_ref, b, settings());
+
+    // The pipeline is done; record whether we're on the modern proto
+    // write path or the degraded offset-only path. Logged once per session
+    // so the beta log shows which surface is actually in use.
+    {
+        static bool s_logged_proto_state = false;
+        if (!s_logged_proto_state) {
+            s_logged_proto_state = true;
+            if (g_ref.silent_aim_fired != 0.0f && g_ref.proto != nullptr) {
+                LOG("createmove: proto usercmd live");
+            } else if (g_ref.proto == nullptr) {
+                LOG("createmove: running on degraded (offset) usercmd path");
+            }
+        }
+    }
 
     if (g_ref.silent_aim_fired) {
         apply_silent_aim(cmd, g_ref);

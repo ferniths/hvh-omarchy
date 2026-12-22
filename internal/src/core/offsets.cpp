@@ -64,7 +64,7 @@ u64 rip_rel(u8* base, u64 hit, u64 off, u32 insn_size) {
     // pointer *lives* (its storage in .data); *that* is what the caller stores
     // in globalvars_base. The actual CGlobalVars* value is read later at the
     // call site, not here (the pointer target may be zero at resolve time).
-    return base + hit + insn_size + (u64)rel;
+    return (u64)((intptr_t)(base + hit + insn_size) + (intptr_t)rel);
 }
 
 Table g_table{};
@@ -80,6 +80,7 @@ bool resolve() {
 
     u64 base = 0, size = 0;
     if (!find_module("libcs2.so", base, size)) {
+        LOGE("offsets: find_module(libcs2.so) failed");
         return false;
     }
     client_base = base;
@@ -87,7 +88,7 @@ bool resolve() {
     u8* text = (u8*)base;
     u64 hit = scan(text, size, pat_gv, msk_gv, sizeof(pat_gv));
     if (hit == SIZE_MAX) {
-        LOG("offsets: GlobalVars pattern not found");
+        LOGE("offsets: GlobalVars pattern not found");
         return false;
     }
     globalvars_base = hit;
@@ -110,12 +111,14 @@ bool resolve() {
     // (placeholder in schema.cpp), ready() stays false and the lib runs
     // on bridge-only data — same degraded contract as the GlobalVars
     // miss. Callers gate on schema::ready() per field.
-    LOG("offsets: libcs2 @ %p, GlobalVars @ %p, schema_ready=%d",
-        (void*)base, (void*)globalvars_resolved, schema::ready() ? 1 : 0);
-    // ponytail: the schema layer is resolved opportunistically; it does not
-    // gate the lib's startup. When ready() is false the features that need
-    // it (schema-resolved entity fields, the full spread-seed sweep) run in
-    // degraded mode. Re-dump the pattern against the live build to enable.
+    static bool s_logged_success = false;
+    if (!s_logged_success) {
+        s_logged_success = true;
+        LOGW("offsets: resolved libcs2=0x%llx gv=0x%llx schema_ready=%d",
+             (unsigned long long)base,
+             (unsigned long long)globalvars_resolved,
+             schema::ready() ? 1 : 0);
+    }
     return globalvars_resolved != 0;
 }
 

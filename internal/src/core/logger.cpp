@@ -14,12 +14,15 @@
 #include <ctime>
 #include <mutex>
 #include <thread>
+#include <map>
+#include <chrono>
 
 namespace hvh::logger {
 
 namespace {
 std::mutex g_mu;
 FILE* g_fp = nullptr;
+std::map<std::string, int64_t> g_throttle;
 }
 
 void init() {
@@ -72,12 +75,48 @@ void write(const char* fmt, ...) {
     std::fflush(g_fp);
 }
 
+void warn(const char* fmt, ...) {
+    char inner[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(inner, sizeof(inner), fmt, ap);
+    va_end(ap);
+    write("[!] %s", inner);
+}
+
+void error(const char* fmt, ...) {
+    char inner[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(inner, sizeof(inner), fmt, ap);
+    va_end(ap);
+    write("[E] %s", inner);
+}
+
+bool log_throttle(const char* key, int ms_interval) {
+    if (ms_interval <= 0) return true;
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_throttle.find(key);
+    if (it == g_throttle.end()) {
+        g_throttle[key] = now_ms;
+        return true;
+    }
+    if (now_ms - it->second >= ms_interval) {
+        it->second = now_ms;
+        return true;
+    }
+    return false;
+}
+
 void shutdown() {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_fp) {
         std::fclose(g_fp);
         g_fp = nullptr;
     }
+    g_throttle.clear();
 }
 
 } // namespace hvh::logger

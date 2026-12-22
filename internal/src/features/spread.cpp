@@ -17,6 +17,9 @@ bool find_spread_correction(f32 aim_pitch, u32 tick,
     namespace u = hvh::offsets;
     if (u::get_tick_view_angles == nullptr ||
         u::weapon_calculate_spread == nullptr) {
+        if (logger::log_throttle("spread_patterns_not_live", 5000)) {
+            LOGW("spread: patterns not live; nospread degraded to roll-zero");
+        }
         return false; // patterns not live; caller degrades
     }
 
@@ -56,6 +59,11 @@ bool find_spread_correction(f32 aim_pitch, u32 tick,
     // best_pitch, and the caller sets viewangles to (best_pitch, yaw, 0)
     // with the spread already zero for this tick.
     out_pitch = best_pitch;
+    // Log the sweep quality every 10s so the beta log shows whether the
+    // 720-step brute force is actually finding near-zero mag.
+    if (logger::log_throttle("spread_sweep_quality", 10000)) {
+        LOG("spread: sweep best_mag=%g out_pitch=%g", best_mag, best_pitch);
+    }
     // ponytail: 720 iterations is a fixed ceiling. If a future engine
     // build's spread model makes the minimum mag > ~0.001, the sweep
     // still returns the *best* pitch (not a true zero); upgrade path is

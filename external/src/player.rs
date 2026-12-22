@@ -2,8 +2,14 @@
 //! one tick. Consumes the OffsetsTable; degrades to an empty enemy list when
 //! the table has no entity-list global.
 
+use crate::log::{Throttle, info, warn};
 use crate::memory::Process;
 use crate::offsets::OffsetsTable;
+
+thread_local! {
+    static FIRST_ENEMY_SEEN: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static ENEMY_WARN_THROTTLE: Throttle = Throttle::new();
+}
 
 /// Result of one entity-list walk. `local` is the player we control;
 /// `enemies` are alive, non-local-team pawns.
@@ -101,6 +107,35 @@ pub fn read_players(p: &Process, off: &OffsetsTable) -> Players {
             ..Default::default()
         };
         out.enemies.push(e);
+
+        // Log first enemy seen exactly once.
+        FIRST_ENEMY_SEEN.with(|f| {
+            if !f.get() && !out.enemies.is_empty() {
+                let first = out.enemies.first().unwrap();
+                info(&format!(
+                    "player: first enemy seen (slot {}, team {}, hp {})",
+                    first.slot, first.team, first.health
+                ));
+                f.set(true);
+            }
+        });
+
+        // Warn when pos/vel are zero but health is nonzero (documented gap).
+        let e = out.enemies.last().unwrap();
+        if e.health > 0
+            && e.pos == [0.0; 3]
+            && e.vel == [0.0; 3]
+        {
+            ENEMY_WARN_THROTTLE.with(|t| {
+                if t.borrow_mut().allow(5) {
+                    warn(&format!(
+                        "player: enemy slot {} has pos/vel zero but health {} — bridge is half-fed",
+                        e.slot, e.health
+                    ));
+                }
+            });
+        }
+
         if out.enemies.len() >= 64 {
             break;
         }
