@@ -131,6 +131,15 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     cmd.silent_aim[2] = 0.0f;
     cmd.silent_aim_fired = 1.0f;
 
+    // Nospread: when the ragebot is set to fire with zero spread, zero
+    // the wire roll before the shot so the engine's inaccuracy cone
+    // collapses. The full spread-seed sweep (velocity's
+    // find_spread_correction) lands behind schema::ready() — until then
+    // this is the degraded roll-zero path.
+    if (cfg.nospread) {
+        force_no_spread(cmd);
+    }
+
     // Fire: set the attack button + a tickbase claim if exploits will
     // handle it later (the exploits feature reads this flag).
     cmd.buttons |= BTN_ATTACK;

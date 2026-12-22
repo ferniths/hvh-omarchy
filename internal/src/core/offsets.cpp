@@ -7,6 +7,7 @@
 
 #include "offsets.hpp"
 #include "logger.hpp"
+#include "schema.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -103,8 +104,18 @@ bool resolve() {
     g_table.usercmd_tickbase = usercmd::tickbase;
     g_table.usercmd_input_history_va = usercmd::input_history_va;
 
-    LOG("offsets: libcs2 @ %p, GlobalVars @ %p",
-        (void*)base, (void*)globalvars_resolved);
+    // The schema layer is independent of the GlobalVars hit: it walks
+    // the schema-system vtable and resolves entity field offsets at
+    // runtime. When the schema pattern is not yet configured
+    // (placeholder in schema.cpp), ready() stays false and the lib runs
+    // on bridge-only data — same degraded contract as the GlobalVars
+    // miss. Callers gate on schema::ready() per field.
+    LOG("offsets: libcs2 @ %p, GlobalVars @ %p, schema_ready=%d",
+        (void*)base, (void*)globalvars_resolved, schema::ready() ? 1 : 0);
+    // ponytail: the schema layer is resolved opportunistically; it does not
+    // gate the lib's startup. When ready() is false the features that need
+    // it (schema-resolved entity fields, the full spread-seed sweep) run in
+    // degraded mode. Re-dump the pattern against the live build to enable.
     return globalvars_resolved != 0;
 }
 

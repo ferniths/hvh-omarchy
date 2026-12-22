@@ -49,6 +49,10 @@ pub struct HvHvConfig {
     pub antiaim_fakelag_chokes: u32,
     #[serde(default = "d_true")]
     pub antiaim_on_shot: bool,
+    #[serde(default = "d_true")]
+    pub antiaim_correct_movement: bool,
+    #[serde(default = "d_true")]
+    pub antiaim_backstab_avoid: bool,
 
     // ---- resolver ----
     #[serde(default)]
@@ -177,6 +181,8 @@ impl Default for HvHvConfig {
             antiaim_pitch_mode: 0,
             antiaim_fakelag_chokes: 8,
             antiaim_on_shot: true,
+            antiaim_correct_movement: true,
+            antiaim_backstab_avoid: true,
 
             resolver_mode: 0,
             resolver_brute: 1,

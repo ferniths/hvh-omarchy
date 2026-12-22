@@ -42,6 +42,21 @@ inline u64 client_base         = 0; // base of libcs2.so
 inline u64 createmove_fn       = 0;
 inline u64 createmove_sig      = 0;
 
+// Pattern-resolved weapon functions for the spread-seed sweep
+// (velocity's find_spread_correction). Zero = not resolved; the sweep
+// degrades to the roll-zero fallback in usercmd_ref::force_no_spread.
+//
+// get_tick_view_angles(angles*, tick) -> u32 spread seed
+// weapon_calculate_spread(item_def, num_bullets, 0, seed+1, accuracy,
+//                         spread, recoil_index, &out_x, &out_y)
+typedef u32 (*get_tick_view_angles_fn)(f32* angles, u32 tick);
+typedef void (*weapon_calculate_spread_fn)(std::int16_t item_def, i32 num_bullets,
+                                            i32 flags, u32 seed, f32 accuracy,
+                                            f32 spread, f32 recoil,
+                                            f32* out_x, f32* out_y);
+inline get_tick_view_angles_fn get_tick_view_angles = nullptr;
+inline weapon_calculate_spread_fn weapon_calculate_spread = nullptr;
+
 // Vulkan function pointers captured during hook install.
 inline void* vk_create_device_fn      = nullptr;
 inline void* vk_create_swapchain_fn   = nullptr;

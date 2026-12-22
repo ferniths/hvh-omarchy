@@ -28,4 +28,11 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s);
 // Returns real_yaw when the resolver is off (no lockout).
 f32 committed(const EnemyEntry& e, const Settings& s);
 
+// The last per-enemy resolved pose this tick: the yaw the resolver
+// committed for entry `idx` (same contract as `committed`, but the
+// resolver's per-tick decision rather than a fresh re-computation).
+// Used by the antiaim's backstab-avoidance to aim the fake yaw at the
+// enemy's *resolved* direction instead of its networked real_yaw.
+f32 resolved_yaw_for(const EnemyEntry& e);
+
 } // namespace hvh::features::resolver

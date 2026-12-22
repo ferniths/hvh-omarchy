@@ -220,6 +220,8 @@ void antiaim_tab() {
     }
     ImGui::SliderInt("fakelag chokes", &a.fakelag_chokes, 0, 64);
     ImGui::Checkbox("on shot", &a.on_shot);
+    ImGui::Checkbox("correct movement", &a.correct_movement);
+    ImGui::Checkbox("backstab avoid", &a.backstab_avoid);
 
     ImGui::Separator();
     ImGui::Text("live AA visualizer (real vs fake)");

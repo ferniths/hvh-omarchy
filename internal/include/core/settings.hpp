@@ -45,6 +45,9 @@ struct AntiAim {
     u32  pitch_mode = 0;      // 0=down 1=up 2=zero 3=shot
     u32  fakelag_chokes = 0;
     bool on_shot = false;
+    // velocity refinements
+    bool correct_movement = true;   // re-project movement intent into the rotated frame
+    bool backstab_avoid   = true;   // face the nearest knife enemy within 350u
 };
 
 struct Resolver {

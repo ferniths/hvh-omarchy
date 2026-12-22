@@ -122,6 +122,8 @@ void emit_json(const Settings& s, std::string& out) {
     kvi("antiaim_pitch_mode", s.antiaim.pitch_mode);
     kvi("antiaim_fakelag_chokes", s.antiaim.fakelag_chokes);
     kvb("antiaim_on_shot", s.antiaim.on_shot);
+    kvb("antiaim_correct_movement", s.antiaim.correct_movement);
+    kvb("antiaim_backstab_avoid", s.antiaim.backstab_avoid);
 
     // resolver
     kvi("resolver_mode", s.resolver.mode);
@@ -328,6 +330,8 @@ void apply_flat(Settings& s, const std::string& text) {
         else if (key == "antiaim_pitch_mode")           s.antiaim.pitch_mode = (u32)std::lround(num);
         else if (key == "antiaim_fakelag_chokes")       s.antiaim.fakelag_chokes = (u32)std::lround(num);
         else if (key == "antiaim_on_shot")              s.antiaim.on_shot = num != 0;
+        else if (key == "antiaim_correct_movement")     s.antiaim.correct_movement = num != 0;
+        else if (key == "antiaim_backstab_avoid")       s.antiaim.backstab_avoid = num != 0;
 
         else if (key == "resolver_mode")               s.resolver.mode = (u32)std::lround(num);
         else if (key == "resolver_brute")              s.resolver.brute = (u32)std::lround(num);

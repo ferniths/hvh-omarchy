@@ -16,6 +16,7 @@
 #include "features/resolver.hpp"
 #include "core/math.hpp"
 #include "logger.hpp"
+#include "usercmd_ref.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -113,6 +114,11 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
         cmd.silent_aim[1] = norm_yaw(yaw);
         cmd.silent_aim[2] = 0.0f;
         cmd.silent_aim_fired = 1.0f;
+        // Zero the wire roll so the engine's inaccuracy cone collapses
+        // around the aim point. The full spread-seed sweep (velocity's
+        // find_spread_correction) lands behind schema::ready() — until
+        // then this is the degraded roll-zero path.
+        force_no_spread(cmd);
     }
 }
 

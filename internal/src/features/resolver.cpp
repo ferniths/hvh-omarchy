@@ -59,6 +59,12 @@ f32 committed(const EnemyEntry& e, const Settings& s) {
     return e.resolver_locked ? e.resolved_yaw : e.real_yaw;
 }
 
+f32 resolved_yaw_for(const EnemyEntry& e) {
+    // The committed yaw written into the snapshot this tick; real_yaw when
+    // the entry was never resolved (resolver off or a dead slot).
+    return e.resolver_locked ? e.resolved_yaw : e.real_yaw;
+}
+
 void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     if (!s.resolver.enabled) return;
 
