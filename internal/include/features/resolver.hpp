@@ -1,0 +1,31 @@
+// resolver.hpp — decide each enemy's real yaw from animgraph state.
+//
+// The external carries anim_parity + anim_start_time + real_yaw in every
+// enemy entry. The resolver picks which yaw is the "current" one the
+// server will resolve a shot against, given the resolver mode + a brute
+// window. Its output is written back into the entry's `resolved_yaw` and
+// `resolver_locked` so the ragebot and antiaim can consume it without
+// re-running the decision.
+//
+// run() is called once per tick, before the ragebot, in the CreateMove
+// pipeline. It is a pure decision: no memory writes beyond the
+// (caller-owned) snapshot entries, so it is safe to run on the usercmd
+// thread.
+
+#pragma once
+#include "bridge.hpp"
+#include "usercmd_ref.hpp"
+#include "core/settings.hpp"
+
+namespace hvh::features::resolver {
+
+// Fill resolved_yaw + resolver_locked + resolver_mode on every live enemy
+// entry in the snapshot. No-op when the resolver is disabled or when the
+// bridge carries no enemies.
+void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s);
+
+// The yaw the resolver has committed for a given entry this tick.
+// Returns real_yaw when the resolver is off (no lockout).
+f32 committed(const EnemyEntry& e, const Settings& s);
+
+} // namespace hvh::features::resolver

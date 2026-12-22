@@ -1,0 +1,17 @@
+# build artifacts
+build/
+target/
+
+# logs
+*.log
+.hvh/
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+*~
+
+# the offsets JSON is re-dumped per CS2 build; keep the checked-in one,
+# ignore local edits you make for a specific build
+# offsets/offsets.json

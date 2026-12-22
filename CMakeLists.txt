@@ -1,0 +1,116 @@
+// CMakeLists.txt — builds the INTERNAL shared library (libhvh.so).
+//
+// The Rust external is a separate Cargo workspace (Cargo.toml at this dir's
+// root); do not mix the two. Build the external with `cargo build --release`
+// from the repo root, and the internal with the commands below.
+//
+//   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+//   cmake --build build --parallel
+//
+// Output: build/libhvh.so  +  build/hvh-inject
+//
+// Layout (recursive glob):
+//   internal/src/core/*.cpp     logger, offsets, bridge, config, settings
+//   internal/src/features/*.cpp ragebot, antiaim, resolver, exploits, esp,
+//                               triggerbot, rcs, movement, no_flash
+//   internal/src/menu/*.cpp     menu.cpp + style.cpp
+//   third_party/               vendored imgui (+ SDL3 backend), funchook,
+//                              distorm, and any other .c/.cpp sources
+
+cmake_minimum_required(VERSION 3.24)
+project(hvh CXX C)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Default to Release unless overridden.
+if (CMAKE_BUILD_TYPE STREQUAL "")
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# Output the .so and the injector into ${CMAKE_SOURCE_DIR}/build/.
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/build)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/build)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/build)
+
+# --- external deps -------------------------------------------------------
+
+# Vulkan is required: we hook the present path on a fake device and render
+# the overlay inside the game's swapchain (in-process Vulkan overlay beats
+# any layer-shell/X11 window on Hyprland — see README).
+find_package(Vulkan REQUIRED)
+
+# SDL3 is the input backend for the menu (imgui_sdl3.cpp).
+find_package(SDL3 REQUIRED)
+
+# --- collect sources -----------------------------------------------------
+# Recursive glob of internal/src/**/*.cpp + any .c in third_party/.
+# NOTE: CMake only re-globs when cmake is re-run. If you add a new .cpp
+# under internal/src/ without touching this file, re-run:
+#   cmake -S . -B build
+# before building, or the new file will not be compiled into libhvh.so.
+file(GLOB_RECURSE HVH_INTERNAL_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/internal/src/*.cpp)
+
+# Vendored third-party sources (imgui + backends, funchook, distorm, ...).
+# Each vendored project ships its own .c/.cpp files; we compile them all in.
+# distorm is C; funchook is C; imgui is C++. GLOB both .c and .cpp.
+file(GLOB_RECURSE THIRD_PARTY_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/*.c)
+
+# The injector is a separate native executable, not part of the .so.
+add_executable(hvh-inject tools/hvh-inject.c)
+set_target_properties(hvh-inject PROPERTIES C_STANDARD 11)
+
+# --- main target ---------------------------------------------------------
+
+add_library(hvh SHARED
+    ${HVH_INTERNAL_SOURCES}
+    ${THIRD_PARTY_SOURCES}
+)
+
+# The vendored headers live in per-project include/ or alongside the .c
+# files; add every directory that contains a header so `#include <funchook.h>`
+# and `#include <distorm.h>` resolve without absolute paths.
+target_include_directories(hvh PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/funchook/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/funchook
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/distorm/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/distorm/src
+)
+
+# Release flags: -O2 -fPIC -fvisibility=hidden -Wl,--gc-sections.
+# fvisibility=hidden keeps the export table small (only the hook entry +
+# any C-ABI symbols we deliberately mark default) — matters on HvH because
+# a small export surface is a smaller scan target.
+target_compile_options(hvh PRIVATE
+    -O2
+    -fno-exceptions
+    -fno-rtti
+    -fvisibility=hidden
+    -fvisibility-inlines-hidden
+    -Wl,--gc-sections
+    -Wall
+    -Wno-unused-parameter
+)
+
+# Link the vulkan loader, SDL3, dl, pthread, and the vendored funchook.
+target_link_libraries(hvh PRIVATE
+    Vulkan::Vulkan
+    SDL3::SDL3
+    ${CMAKE_DL_LIBS}
+    pthread
+)
+
+# The injector doesn't need SDL3/Vulkan; just dl.
+target_link_libraries(hvh-inject PRIVATE ${CMAKE_DL_LIBS} pthread)
+target_compile_options(hvh-inject PRIVATE -O2 -fvisibility=hidden)
+
+# --- convenience alias so users can `cmake --build . --target hvh` -----
+add_custom_target(hvh-lib DEPENDS hvh)

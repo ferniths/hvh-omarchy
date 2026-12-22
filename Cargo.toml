@@ -1,0 +1,20 @@
+[workspace]
+members = ["shared", "external"]
+resolver = "2"
+
+[workspace.dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+nix = { version = "0.29", features = ["process", "fs", "signal"] }
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.29"
+memmap2 = "0.9"
+anyhow = "1"
+thiserror = "1"
+shared = { path = "shared" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
