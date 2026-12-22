@@ -5,7 +5,7 @@
 //! a #[repr(C)] / packed struct. Field order, sizes and padding must stay
 //! identical on both sides — do not reorder.
 
-use bytemuck::{Pod, Zeroable};
+use bytemuck::Zeroable;
 
 /// Name of the /dev/shm file backing the bridge.
 pub const BRIDGE_SHM_NAME: &str = "/dev/shm/hvh_bridge";
@@ -25,7 +25,7 @@ pub const MAX_ENEMIES: usize = 64;
 /// struct alignment — adding __attribute__((packed)) on the C++ side would
 /// shrink the entry to 0x90 and desync the whole bridge.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Zeroable)]
 pub struct EnemyEntry {
     pub slot: u32,
     pub controller: u64,

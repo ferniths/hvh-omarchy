@@ -50,9 +50,18 @@ hvh-omarchy/
 
 ## Prereqs (Omarchy / Arch)
 
+Fast path — one-shot bootstrap (installs deps, builds everything, prints
+the runbook):
+
+```
+./setup.sh
+```
+
+Manual path:
+
 ```
 sudo pacman -S base-devel cmake vulkan-headers vulkan-icd-loader \
-    libSDL3 rust cargo git
+    sdl3 rustup gdb git
 ```
 
 - **Vulkan loader + an ICD** (mesa or nvidia) — the internal creates a
@@ -72,6 +81,8 @@ cargo build --release            # → target/release/hvh-external
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel   # → build/libhvh.so + build/hvh-inject
 ```
+
+(Or `./setup.sh` to do both + the dependency install in one shot.)
 
 Re-glob note: CMake only re-globs sources when CMake re-runs. Adding a
 new `.cpp` under `internal/src/` without touching CMakeLists requires a

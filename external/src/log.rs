@@ -143,14 +143,12 @@ pub struct GlobalThrottles {
 pub struct GlobalThrottleKey;
 
 impl GlobalThrottleKey {
-    pub const READ_T: u32 = 0;
+    pub const READ: u32 = 0;
     pub const READ_VEC: u32 = 1;
-    pub const READ_CSTR: u32 = 2;
-    pub const OTHER: u32 = 3;
 }
 
 impl GlobalThrottles {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             times: std::array::from_fn(|_| None),
         }

@@ -48,6 +48,8 @@ fn default_config_dir() -> PathBuf {
 }
 
 fn main() -> Result<(), Fatal> {
+    log::init();
+
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     // Hidden maintenance flag: resolve offsets against a running pid and
@@ -55,12 +57,16 @@ fn main() -> Result<(), Fatal> {
     if args.iter().any(|a| a == "--dump-offsets") {
         let pid_str = args
             .iter()
-            .find(|a| a != "--dump-offsets" && a.chars().all(|c| c.is_ascii_digit()))
+            .find(|a| *a != "--dump-offsets" && a.chars().all(|c| c.is_ascii_digit()))
             .map(|s| s.clone())
             .unwrap_or_else(|| {
-                let p = Process::find_pid(PROCESS_NAME)
-                    .ok_or_else(|| "no cs2 pid given and none running")?;
-                p.to_string()
+                match Process::find_pid(PROCESS_NAME) {
+                    Some(p) => p.to_string(),
+                    None => {
+                        eprintln!("no cs2 pid given and none running");
+                        std::process::exit(1);
+                    }
+                }
             });
         let pid: i32 = pid_str
             .parse()
@@ -84,7 +90,6 @@ fn main() -> Result<(), Fatal> {
     // Signal handling: flag + main-loop check, then clean up the shm file.
     bridge::install_signal_handlers();
 
-    log::init();
     log::info(&format!("hvh-external starting, config dir: {:?}", config_dir.display()));
 
     // Wait for cs2 to appear.
@@ -105,7 +110,7 @@ fn main() -> Result<(), Fatal> {
     log::info(&format!("shm path: {}", shared::BRIDGE_SHM_NAME));
     log::info(&format!("bridge size: {} bytes", std::mem::size_of::<shared::HvHvBridge>()));
 
-    let offsets_json = config_dir.parent().unwrap_or(PathBuf::from(".")).join("offsets.json");
+    let offsets_json = config_dir.parent().map(|p| p.join("offsets.json")).unwrap_or_else(|| PathBuf::from("offsets.json"));
     let last_json = config_dir.join("last.json");
     let off = resolve_with_fallback(&proc, &offsets_json, &last_json)?;
     log::info(&format!("offsets resolved (version {})", off.version));
@@ -129,7 +134,6 @@ fn main() -> Result<(), Fatal> {
     let mut last_local_tickbase = 0u32;
     let mut last_enemy_count = 0u32;
     let mut last_readv_batch_ms = 0u64;
-    let mut last_readv_tick = Instant::now();
 
     while !bridge::should_shutdown() {
         // ~100 Hz
@@ -155,7 +159,11 @@ fn main() -> Result<(), Fatal> {
             continue;
         }
 
+        let read_start = Instant::now();
         let players = player::read_players(&proc, &off);
+        let read_ms = read_start.elapsed().as_millis() as u64;
+        last_readv_batch_ms = read_ms;
+
         bridge = bridge::build_frame(&players, &bridge);
         last_local_tickbase = bridge.local_tickbase;
         last_enemy_count = bridge.enemy_count;
@@ -163,20 +171,14 @@ fn main() -> Result<(), Fatal> {
         // Heartbeat every 30s: tick count, enemy_count, last local_tickbase,
         // ms since last successful readv batch.
         if last_heartbeat.elapsed() >= Duration::from_secs(30) {
-            let ms_since_readv = last_readv_batch_ms;
             log::info(&format!(
                 "heartbeat: tick={} enemy_count={} local_tickbase={} last_readv_batch_ms={}",
-                tick_count, last_enemy_count, last_local_tickbase, ms_since_readv
+                tick_count, last_enemy_count, last_local_tickbase, last_readv_batch_ms
             ));
             last_heartbeat = Instant::now();
         }
 
         bridge::publish(&map, &bridge);
-
-        // Update readv batch time every tick (approximation: we track when
-        // the last read_players completed successfully).
-        last_readv_tick = Instant::now();
-        let _ = last_readv_tick;
     }
 
     bridge::remove_bridge();

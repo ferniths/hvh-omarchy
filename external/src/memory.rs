@@ -6,11 +6,11 @@
 //!
 //! Adapted from deadlocked's cheat/src/os/process.rs.
 
-use crate::log::{GlobalThrottles, warn};
+use crate::log::{GlobalThrottleKey, GlobalThrottles, warn};
 use bytemuck::Pod;
 use std::fs::{File, OpenOptions, read_dir};
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::AsRawFd;
 use std::path::PathBuf;
 
 thread_local! {
@@ -178,8 +178,19 @@ impl Process {
     pub fn dump_module(&self, address: usize) -> Vec<u8> {
         let size = self.module_size(address);
         let mut buf = vec![0u8; size];
-        let got = self.file.read_at(&mut buf, address as u64).unwrap_or(0);
-        buf.truncate(got);
+        let got = unsafe {
+            libc::pread(
+                self.file.as_raw_fd(),
+                buf.as_mut_ptr() as *mut libc::c_void,
+                buf.len(),
+                address as libc::off_t,
+            )
+        };
+        if got > 0 {
+            buf.truncate(got as usize);
+        } else {
+            buf.clear();
+        }
         buf
     }
 
@@ -311,10 +322,10 @@ impl Process {
             return None;
         }
         // vaddr is file-virtual; add base for the runtime address.
-        let dyn = dynamic_vaddr + base_address;
+        let dyn_vaddr = dynamic_vaddr + base_address;
 
         let reg = 8usize;
-        let mut address = self.read::<usize>(dyn + reg) + base_address;
+        let mut address = self.read::<usize>(dyn_vaddr + reg) + base_address;
         loop {
             let tag_value = self.read::<usize>(address);
             if tag_value == 0 {

@@ -36,7 +36,7 @@ pub fn open_bridge() -> Result<MmapMut, BridgeError> {
         .open(BRIDGE_SHM_NAME)?;
     f.set_len(len as u64)?;
 
-    let map = MmapMut::map_mut(&f)?;
+    let mut map = unsafe { MmapMut::map_mut(&f)? };
 
     // Log inode and size when the bridge is created/mapped.
     if let Ok(md) = f.metadata() {
