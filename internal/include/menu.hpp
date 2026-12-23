@@ -7,7 +7,9 @@
 // Key state: menu_key, panic_key, antiaim_key come from hvh::settings()
 // (core/settings.hpp). Defaults: INSERT / F9 / B.
 
-struct SDL_Event; // forward decl; full type from <SDL3/SDL_events.h>
+// Forward decl; full type from <SDL3/SDL_events.h> (union in SDL3 — must
+// match the tag kind or -fpermissive / global builds break on redefinition).
+union SDL_Event;
 
 namespace hvh::menu {
 

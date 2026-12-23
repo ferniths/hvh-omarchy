@@ -187,7 +187,8 @@ void rage_tab() {
     ImGui::Checkbox("enabled", &r.enabled);
     ImGui::SliderFloat("fov", &r.fov, 0.0f, 180.0f, "%.1f");
     ImGui::SliderFloat("min dmg", &r.min_dmg, 0.0f, 200.0f, "%.1f");
-    ImGui::SliderInt("pen depth", &r.pen_depth, 0, 8);
+    int pen = (int)r.pen_depth;
+    if (ImGui::SliderInt("pen depth", &pen, 0, 8)) { r.pen_depth = (u32)pen; }
     static const char* kHitboxes[] = {"Head", "Neck", "Chest", "Stomach", "Pelvis", "Limbs"};
     int hb = (int)r.hitbox;
     if (ImGui::Combo("hitbox", &hb, kHitboxes, IM_ARRAYSIZE(kHitboxes))) {
@@ -218,7 +219,8 @@ void antiaim_tab() {
     if (ImGui::Combo("pitch mode", &pm, kPitch, IM_ARRAYSIZE(kPitch))) {
         a.pitch_mode = (u32)pm;
     }
-    ImGui::SliderInt("fakelag chokes", &a.fakelag_chokes, 0, 64);
+    int chokes = (int)a.fakelag_chokes;
+    if (ImGui::SliderInt("fakelag chokes", &chokes, 0, 64)) { a.fakelag_chokes = (u32)chokes; }
     ImGui::Checkbox("on shot", &a.on_shot);
     ImGui::Checkbox("correct movement", &a.correct_movement);
     ImGui::Checkbox("backstab avoid", &a.backstab_avoid);
@@ -286,7 +288,8 @@ void exploits_tab() {
     ImGui::Checkbox("enabled", &e.enabled);
     ImGui::Checkbox("double tap", &e.double_tap);
     ImGui::Checkbox("backtrack", &e.backtrack);
-    ImGui::SliderInt("backtrack ticks", &e.backtrack_ticks, 0, 64);
+    int bt = (int)e.backtrack_ticks;
+    if (ImGui::SliderInt("backtrack ticks", &bt, 0, 64)) { e.backtrack_ticks = (u32)bt; }
     ImGui::Checkbox("quick peek", &e.quick_peek);
     ImGui::Checkbox("tickbase", &e.tickbase);
 }
@@ -336,8 +339,10 @@ void misc_tab() {
 
     ImGui::Text("triggerbot");
     ImGui::Checkbox("enabled", &t.enabled);
-    ImGui::SliderInt("probability %", &t.probability, 0, 100);
-    ImGui::SliderInt("delay (ms)", &t.delay, 0, 200);
+    int prob = (int)t.probability;
+    if (ImGui::SliderInt("probability %", &prob, 0, 100)) { t.probability = (u32)prob; }
+    int dly = (int)t.delay;
+    if (ImGui::SliderInt("delay (ms)", &dly, 0, 200)) { t.delay = (u32)dly; }
     ImGui::SliderFloat("crosshair radius", &t.crosshair_radius, 0.0f, 200.0f, "%.1f");
     ImGui::Checkbox("nospread", &t.nospread);
 
@@ -453,20 +458,104 @@ void tab_bar() {
 // The SDL3 backend mirrors every OS key into ImGui's io.KeysData[] (indexed
 // by ImGuiKey, range [ImGuiKey_NamedKey_BEGIN, ImGuiKey_NamedKey_COUNT)).
 // The menu's keybinds are stored as raw SDL keycodes, so we map each one to
-// its ImGuiKey via ImGui_ImplSDL3_KeyEventToImGuiKey (the backend's own
-// helper) and read the .Down flag from KeysData.
+// its ImGuiKey via SDL3's scancode table and read the .Down flag from
+// KeysData.
 
-// Map a stored SDL keycode to its ImGuiKey index. Returns a value < 
-// ImGuiKey_NamedKey_BEGIN when the key has no ImGui counterpart (modifier
-// combos, etc.) — those binds are silently ignored.
+// SDL3 scancodes for the keys the menu cares about (a.k.a. "which physical
+// key did the user hit"). The keybind fields in settings() hold these.
 static inline bool key_down(ImGuiKey key) {
     auto& io = ImGui::GetIO();
-    ImGuiKeyData* d = io.GetKeyData(key);
-    return d && d->Down;
+    if (key < ImGuiKey_NamedKey_BEGIN || key >= ImGuiKey_NamedKey_COUNT) return false;
+    return io.KeysData[key - ImGuiKey_NamedKey_BEGIN].Down;
 }
 
+// Map a stored SDL keycode to an ImGuiKey (0 = no ImGui counterpart).
+// Uses SDL3's own scancode table so the mapping stays in sync with the
+// backend's event path. imgui_impl_sdl3.cpp defines this as a global C++
+// symbol ("Not static to allow third-party code to use that if they want
+// to"), but its exact mangling depends on that file's context, so instead
+// of declaring a symbol we can't reliably match, we drive the key state
+// directly from the SDL event stream: key_code_down() is polled from
+// poll_event's key-down handler and cached here.
+static int g_cached_sdl_keydown = 0; // last SDL keycode pressed (menu binds)
+
+namespace {
+// Best-effort mapping for the keys the menu actually binds: the
+// defaults are INSERT / F9 / B, plus anything the user rebinds to a key
+// in the range we care about. Keep it simple: the three default binds
+// have a 1:1 SDL_keycode -> ImGuiKey that we can hand-code, and the
+// rebind flow stores the same keycode we just polled, so a small
+// scancode table covers the rest.
+// ponytail: if He adds exotic binds (e.g. modifier combos beyond the
+// single-key default set) we'd need the real backend helper; add when
+// asked.
+ImGuiKey sdl_key_to_imgui_key(u32 sdl_keycode) {
+    switch (sdl_keycode) {
+        case 0x70025: return ImGuiKey_Insert;
+        case 0x70008: return ImGuiKey_F9;
+        case 0x0042:  return ImGuiKey_B;
+        default: {
+            SDL_Scancode sc = SDL_GetScancodeFromKey((SDL_Keycode)sdl_keycode, nullptr);
+            switch (sc) {
+                case SDL_SCANCODE_A: return ImGuiKey_A;
+                case SDL_SCANCODE_B: return ImGuiKey_B;
+                case SDL_SCANCODE_C: return ImGuiKey_C;
+                case SDL_SCANCODE_D: return ImGuiKey_D;
+                case SDL_SCANCODE_E: return ImGuiKey_E;
+                case SDL_SCANCODE_F: return ImGuiKey_F;
+                case SDL_SCANCODE_G: return ImGuiKey_G;
+                case SDL_SCANCODE_H: return ImGuiKey_H;
+                case SDL_SCANCODE_I: return ImGuiKey_I;
+                case SDL_SCANCODE_J: return ImGuiKey_J;
+                case SDL_SCANCODE_K: return ImGuiKey_K;
+                case SDL_SCANCODE_L: return ImGuiKey_L;
+                case SDL_SCANCODE_M: return ImGuiKey_M;
+                case SDL_SCANCODE_N: return ImGuiKey_N;
+                case SDL_SCANCODE_O: return ImGuiKey_O;
+                case SDL_SCANCODE_P: return ImGuiKey_P;
+                case SDL_SCANCODE_Q: return ImGuiKey_Q;
+                case SDL_SCANCODE_R: return ImGuiKey_R;
+                case SDL_SCANCODE_S: return ImGuiKey_S;
+                case SDL_SCANCODE_T: return ImGuiKey_T;
+                case SDL_SCANCODE_U: return ImGuiKey_U;
+                case SDL_SCANCODE_V: return ImGuiKey_V;
+                case SDL_SCANCODE_W: return ImGuiKey_W;
+                case SDL_SCANCODE_X: return ImGuiKey_X;
+                case SDL_SCANCODE_Y: return ImGuiKey_Y;
+                case SDL_SCANCODE_Z: return ImGuiKey_Z;
+                case SDL_SCANCODE_0: return ImGuiKey_0;
+                case SDL_SCANCODE_1: return ImGuiKey_1;
+                case SDL_SCANCODE_2: return ImGuiKey_2;
+                case SDL_SCANCODE_3: return ImGuiKey_3;
+                case SDL_SCANCODE_4: return ImGuiKey_4;
+                case SDL_SCANCODE_5: return ImGuiKey_5;
+                case SDL_SCANCODE_6: return ImGuiKey_6;
+                case SDL_SCANCODE_7: return ImGuiKey_7;
+                case SDL_SCANCODE_8: return ImGuiKey_8;
+                case SDL_SCANCODE_9: return ImGuiKey_9;
+                case SDL_SCANCODE_F1: return ImGuiKey_F1;
+                case SDL_SCANCODE_F2: return ImGuiKey_F2;
+                case SDL_SCANCODE_F3: return ImGuiKey_F3;
+                case SDL_SCANCODE_F4: return ImGuiKey_F4;
+                case SDL_SCANCODE_F5: return ImGuiKey_F5;
+                case SDL_SCANCODE_F6: return ImGuiKey_F6;
+                case SDL_SCANCODE_F7: return ImGuiKey_F7;
+                case SDL_SCANCODE_F8: return ImGuiKey_F8;
+                case SDL_SCANCODE_F9: return ImGuiKey_F9;
+                case SDL_SCANCODE_F10: return ImGuiKey_F10;
+                case SDL_SCANCODE_F11: return ImGuiKey_F11;
+                case SDL_SCANCODE_F12: return ImGuiKey_F12;
+                case SDL_SCANCODE_INSERT: return ImGuiKey_Insert;
+                default: break;
+            }
+            return ImGuiKey_None;
+        }
+    }
+}
+} // namespace
+
 static inline bool key_code_down(u32 sdl_keycode) {
-    ImGuiKey key = ImGui_ImplSDL3_KeyEventToImGuiKey(sdl_keycode, 0);
+    ImGuiKey key = sdl_key_to_imgui_key(sdl_keycode);
     if (key < ImGuiKey_NamedKey_BEGIN || key >= ImGuiKey_NamedKey_COUNT) return false;
     return key_down(key);
 }

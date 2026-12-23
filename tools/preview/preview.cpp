@@ -103,12 +103,11 @@ bool create_swapchain(uint32_t w, uint32_t h) {
     sci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     sci.surface = g_surf;
     sci.minImageCount = nimgs;
-    sci.imageFormatCount = 1;
-    sci.pImageFormats = &fmt;
+    sci.imageFormat = fmt.format;
     sci.imageArrayLayers = 1;
     sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    sci.preferredTransform = caps.currentTransform;
+    sci.preTransform = caps.currentTransform;
     sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     sci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
     sci.clipped = VK_TRUE;
@@ -227,7 +226,7 @@ void init_imgui(SDL_Window* win) {
     ImGui_ImplVulkan_Init(&info);
     ImGui_ImplVulkan_CreateFontsTexture();
 
-    ImGui_ImplSDL3_InitForVulkan(win, g_inst);
+    ImGui_ImplSDL3_InitForVulkan(win);
     g_imgui_up = true;
 }
 
@@ -303,10 +302,13 @@ void render_frame() {
 int main(int argc, char** argv) {
     (void)argc; (void)argv;
 
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    // SDL3 resolves its backend DLLs from the app directory; copy SDL3.dll
+    // next to the binary (see build notes) or set PATH to include its folder.
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    std::fprintf(stderr, "SDL_Init ok, creating window...\n");
     SDL_Window* win = SDL_CreateWindow(
         "hvh menu preview", 960, 600,
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
@@ -314,6 +316,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         return 1;
     }
+    std::fprintf(stderr, "window created, building vulkan instance...\n");
 
     // ---- instance (SDL hands back the platform ext list) ----
     uint32_t ninst = 0;
@@ -347,9 +350,9 @@ int main(int argc, char** argv) {
     g_phys = pd[0];
 
     uint32_t nfam = 0;
-    vkEnumerateDeviceQueueFamilies(g_phys, &nfam, nullptr);
+    vkGetPhysicalDeviceQueueFamilyProperties(g_phys, &nfam, nullptr);
     std::vector<VkQueueFamilyProperties> fams(nfam);
-    vkEnumerateDeviceQueueFamilies(g_phys, &nfam, fams.data());
+    vkGetPhysicalDeviceQueueFamilyProperties(g_phys, &nfam, fams.data());
     for (uint32_t i = 0; i < nfam; ++i) {
         if (fams[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { g_qfam = i; break; }
     }
