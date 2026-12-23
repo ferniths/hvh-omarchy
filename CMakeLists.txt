@@ -112,5 +112,53 @@ target_link_libraries(hvh PRIVATE
 target_link_libraries(hvh-inject PRIVATE ${CMAKE_DL_LIBS} pthread)
 target_compile_options(hvh-inject PRIVATE -O2 -fvisibility=hidden)
 
-# --- convenience alias so users can `cmake --build . --target hvh` -----
+# --- menu-preview target -------------------------------------------------
+# Standalone SDL3+Vulkan window that renders the real menu.cpp + style.cpp
+# so you can see the UI without the game. Links the two menu translation
+# units against stubbed settings()/read_bridge()/antiaim/config/logger
+# symbols (tools/preview/preview_stub.cpp).
+#
+# Usage (on any box with a Vulkan driver + SDL3):
+#   cmake --build build --target menu-preview
+#   ./build/menu-preview
+#
+# INSERT toggles the menu; F9 panic-off; B anti-aim.
+
+add_executable(menu-preview
+    tools/preview/preview.cpp
+    tools/preview/preview_stub.cpp
+    internal/src/menu/menu.cpp
+    internal/src/menu/style.cpp
+    third_party/imgui/imgui.cpp
+    third_party/imgui/imgui_draw.cpp
+    third_party/imgui/imgui_tables.cpp
+    third_party/imgui/imgui_widgets.cpp
+    third_party/imgui/imgui_impl_sdl3.cpp
+    third_party/imgui/imgui_impl_vulkan.cpp
+)
+
+target_include_directories(menu-preview PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
+)
+
+target_compile_options(menu-preview PRIVATE
+    -O2
+    -Wall
+    -Wno-unused-parameter
+)
+
+target_link_libraries(menu-preview PRIVATE
+    Vulkan::Vulkan
+    SDL3::SDL3
+    m
+)
+
+add_custom_target(menu-preview-run
+    COMMAND menu-preview
+    DEPENDS menu-preview
+    USES_TERMINAL
+)
+
+# --- convenience alias so users can `cmake --build . --target hvh-lib` -
 add_custom_target(hvh-lib DEPENDS hvh)

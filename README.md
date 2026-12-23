@@ -88,6 +88,21 @@ Re-glob note: CMake only re-globs sources when CMake re-runs. Adding a
 new `.cpp` under `internal/src/` without touching CMakeLists requires a
 `cmake -S . -B build` first.
 
+## Menu preview (no game needed)
+
+Want to see the menu before the first inject? There's a standalone target
+that renders the real `menu.cpp` + `style.cpp` in its own SDL3+Vulkan
+window against a fake bridge (3 animated enemies, drifting AA yaws) —
+same controls, same look, no cs2, no shm file:
+
+```
+cmake --build build --target menu-preview
+./build/menu-preview
+```
+
+INSERT toggles the menu, F9 panic-off, B anti-aim, TAB walks the tabs.
+Needs a Vulkan ICD + SDL3 (already in the prereq list above).
+
 ## Offsets
 
 CS2 updates shift the build-gated signatures. Two independent tables:
