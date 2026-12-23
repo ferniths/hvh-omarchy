@@ -129,6 +129,7 @@ add_executable(menu-preview
     tools/preview/preview_stub.cpp
     internal/src/menu/menu.cpp
     internal/src/menu/style.cpp
+    internal/src/menu/widgets.cpp
     third_party/imgui/imgui.cpp
     third_party/imgui/imgui_draw.cpp
     third_party/imgui/imgui_tables.cpp

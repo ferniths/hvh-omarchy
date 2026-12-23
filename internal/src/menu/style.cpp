@@ -1,102 +1,99 @@
-// style.cpp — dark HVH theme, applied once before the first render.
+// style.cpp — dark-navy theme for the HvH menu.
 //
-// Palette: near-black background, muted desaturated crimson accent.
-// Thin borders (1px), compact padding, slightly-translucent window bg so the
-// game behind is still readable when the menu is open on a busy scene.
-// No emoji, no default-blue tints.
+// Sets the global ImGui style: deep-navy window bg with slight transparency,
+// electric-blue accent on grabs/checks/buttons, 8px card rounding, 1px
+// borders on the shells the widget layer does not draw itself.
+// Idempotent — safe to call every frame (cheap: it just writes colors into
+// the global style struct).
 
 #include "core/style.hpp"
+#include "theme.hpp"
 #include "imgui.h"
 
 namespace hvh::menu {
 
-namespace {
-
-// Palette.
-constexpr float kBgR = 0.05f, kBgG = 0.05f, kBgB = 0.06f;
-constexpr float kAccentR = 0.55f, kAccentG = 0.12f, kAccentB = 0.15f;
-
-} // namespace
-
 void apply_style() {
+    // Convenience aliases so the color assignments below stay terse.
+    // C() decodes a packed ImU32 into the ImVec4 the style array expects.
+    auto C = [](ImU32 c) { return theme::rgba4(c); };
+
     auto& st = ImGui::GetStyle();
 
-    // --- borders + rounding ---
-    st.WindowBorderSize   = 1.0f;
-    st.ChildBorderSize    = 1.0f;
-    st.PopupBorderSize    = 1.0f;
-    st.FrameBorderSize    = 1.0f;
-    st.WindowRounding     = 4.0f;
-    st.ChildRounding      = 3.0f;
-    st.PopupRounding      = 3.0f;
-    st.FrameRounding      = 2.0f;
-    st.GrabRounding       = 2.0f;
-    st.TabRounding        = 3.0f;
-    st.ScrollbarRounding  = 4.0f;
+    // --- rounding / borders ---
+    st.WindowRounding    = theme::R_WINDOW;
+    st.ChildRounding    = theme::R_CHILD;
+    st.PopupRounding    = theme::R_POPUP;
+    st.FrameRounding    = theme::R_FRAME;
+    st.GrabRounding     = theme::R_GRAB;
+    st.TabRounding      = theme::R_TAB;
+    st.ScrollbarRounding = theme::R_SCROLL;
 
-    // --- spacing: compact ---
-    st.WindowPadding      = ImVec2(8.0f, 8.0f);
-    st.FramePadding       = ImVec2(6.0f, 3.0f);
-    st.ItemSpacing        = ImVec2(6.0f, 4.0f);
-    st.ItemInnerSpacing   = ImVec2(4.0f, 4.0f);
-    st.IndentSpacing      = 12.0f;
+    st.WindowBorderSize = 0.0f;   // the shell is drawn by the widget layer
+    st.ChildBorderSize  = 0.0f;
+    st.FrameBorderSize  = 0.0f;
+    st.PopupBorderSize  = 1.0f;
 
-    // --- grab / scrollbar sizing ---
+    // --- spacing: generous ---
+    st.WindowPadding    = ImVec2(16.0f, 14.0f);
+    st.FramePadding     = ImVec2(8.0f, 5.0f);
+    st.ItemSpacing      = ImVec2(8.0f, 6.0f);
+    st.ItemInnerSpacing = ImVec2(6.0f, 5.0f);
+
+    // --- scrollbar / grab sizing ---
     st.ScrollbarSize = 10.0f;
-    st.GrabMinSize   = 12.0f;
-    st.WindowMinSize = ImVec2(200.0f, 120.0f);
+    st.GrabMinSize   = 10.0f;
 
     // --- colors ---
-    st.Colors[ImGuiCol_WindowBg]         = ImVec4(0.03f, 0.03f, 0.04f, 0.92f);
-    st.Colors[ImGuiCol_ChildBg]          = ImVec4(kBgR, kBgG, kBgB, 1.0f);
-    st.Colors[ImGuiCol_PopupBg]          = ImVec4(0.04f, 0.04f, 0.05f, 0.98f);
+    st.Colors[ImGuiCol_WindowBg]          = C(theme::WINDOW_BG);
+    st.Colors[ImGuiCol_ChildBg]          = C(theme::rgba(0.059f, 0.071f, 0.086f, 0.0f)); // transparent: cards draw their own bg
+    st.Colors[ImGuiCol_PopupBg]          = C(theme::POPUP_BG);
 
-    st.Colors[ImGuiCol_Text]             = ImVec4(0.85f, 0.85f, 0.87f, 1.0f);
-    st.Colors[ImGuiCol_TextDisabled]    = ImVec4(0.35f, 0.35f, 0.40f, 1.0f);
-    st.Colors[ImGuiCol_TextSelectedBg]  = ImVec4(kAccentR, kAccentG, kAccentB, 0.5f);
+    st.Colors[ImGuiCol_Text]              = C(theme::TEXT);
+    st.Colors[ImGuiCol_TextDisabled]     = C(theme::TEXT_DIS);
+    st.Colors[ImGuiCol_TextSelectedBg]   = C(theme::rgba(0.227f, 0.580f, 0.945f, 0.5f));
 
-    st.Colors[ImGuiCol_Border]          = ImVec4(0.12f, 0.12f, 0.15f, 1.0f);
-    st.Colors[ImGuiCol_BorderShadow]    = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    st.Colors[ImGuiCol_Separator]       = ImVec4(0.15f, 0.15f, 0.18f, 1.0f);
-    st.Colors[ImGuiCol_SeparatorHovered] = ImVec4(kAccentR, kAccentG, kAccentB, 0.7f);
-    st.Colors[ImGuiCol_SeparatorActive]  = ImVec4(kAccentR, kAccentG, kAccentB, 1.0f);
+    st.Colors[ImGuiCol_Border]            = C(theme::BORDER);
+    st.Colors[ImGuiCol_BorderShadow]     = C(theme::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    st.Colors[ImGuiCol_Separator]         = C(theme::SEPARATOR);
+    st.Colors[ImGuiCol_SeparatorHovered]  = C(theme::ACCENT_HOVERED);
+    st.Colors[ImGuiCol_SeparatorActive]   = C(theme::ACCENT_ACTIVE);
 
-    st.Colors[ImGuiCol_FrameBg]         = ImVec4(0.08f, 0.08f, 0.10f, 1.0f);
-    st.Colors[ImGuiCol_FrameBgHovered]  = ImVec4(0.12f, 0.12f, 0.15f, 1.0f);
-    st.Colors[ImGuiCol_FrameBgActive]   = ImVec4(0.14f, 0.14f, 0.18f, 1.0f);
+    st.Colors[ImGuiCol_FrameBg]           = C(theme::FRAME_BG);
+    st.Colors[ImGuiCol_FrameBgHovered]   = C(theme::rgba(0.090f, 0.110f, 0.135f, 1.0f));
+    st.Colors[ImGuiCol_FrameBgActive]    = C(theme::rgba(0.114f, 0.137f, 0.173f, 1.0f));
 
-    st.Colors[ImGuiCol_TitleBg]         = ImVec4(kBgR, kBgG, kBgB, 1.0f);
-    st.Colors[ImGuiCol_TitleBgActive]   = ImVec4(0.08f, 0.08f, 0.10f, 1.0f);
-    st.Colors[ImGuiCol_TitleBgCollapsed] = ImVec4(kBgR, kBgG, kBgB, 0.8f);
-    st.Colors[ImGuiCol_Tab]            = ImVec4(0.06f, 0.06f, 0.08f, 1.0f);
-    st.Colors[ImGuiCol_TabHovered]     = ImVec4(kAccentR, kAccentG, kAccentB, 0.3f);
-    st.Colors[ImGuiCol_TabActive]      = ImVec4(0.10f, 0.10f, 0.13f, 1.0f);
-    st.Colors[ImGuiCol_TabUnfocused]   = ImVec4(0.06f, 0.06f, 0.08f, 1.0f);
-    st.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(0.08f, 0.08f, 0.10f, 1.0f);
+    st.Colors[ImGuiCol_TitleBg]            = C(theme::WINDOW_BG);
+    st.Colors[ImGuiCol_TitleBgActive]     = C(theme::FRAME_BG);
+    st.Colors[ImGuiCol_TitleBgCollapsed]  = C(theme::WINDOW_BG);
+    st.Colors[ImGuiCol_Tab]               = C(theme::FRAME_BG);
+    st.Colors[ImGuiCol_TabHovered]        = C(theme::ACCENT_HOVERED);
+    st.Colors[ImGuiCol_TabSelected]       = C(theme::rgba(0.090f, 0.115f, 0.155f, 1.0f));
+    st.Colors[ImGuiCol_TabDimmed]         = C(theme::FRAME_BG);
+    st.Colors[ImGuiCol_TabDimmedSelected] = C(theme::rgba(0.090f, 0.115f, 0.155f, 1.0f));
 
-    // Widgets — crimson accent
-    st.Colors[ImGuiCol_CheckMark]      = ImVec4(kAccentR, kAccentG, kAccentB, 1.0f);
-    st.Colors[ImGuiCol_SliderGrab]    = ImVec4(kAccentR, kAccentG, kAccentB, 1.0f);
-    st.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.75f, 0.18f, 0.22f, 1.0f);
-    st.Colors[ImGuiCol_Button]         = ImVec4(0.10f, 0.10f, 0.13f, 1.0f);
-    st.Colors[ImGuiCol_ButtonHovered]  = ImVec4(kAccentR, kAccentG, kAccentB, 0.6f);
-    st.Colors[ImGuiCol_ButtonActive]   = ImVec4(0.75f, 0.18f, 0.22f, 1.0f);
-    st.Colors[ImGuiCol_Header]         = ImVec4(kAccentR, kAccentG, kAccentB, 0.25f);
-    st.Colors[ImGuiCol_HeaderHovered]  = ImVec4(kAccentR, kAccentG, kAccentB, 0.5f);
-    st.Colors[ImGuiCol_HeaderActive]   = ImVec4(0.75f, 0.18f, 0.22f, 1.0f);
+    // Widgets — electric-blue accent.
+    st.Colors[ImGuiCol_CheckMark]          = C(theme::ACCENT);
+    st.Colors[ImGuiCol_SliderGrab]        = C(theme::ACCENT);
+    st.Colors[ImGuiCol_SliderGrabActive]  = C(theme::ACCENT_ACTIVE);
+    st.Colors[ImGuiCol_Button]            = C(theme::FRAME_BG);
+    st.Colors[ImGuiCol_ButtonHovered]     = C(theme::ACCENT_HOVERED);
+    st.Colors[ImGuiCol_ButtonActive]      = C(theme::ACCENT_ACTIVE);
+    st.Colors[ImGuiCol_Header]            = C(theme::rgba(0.227f, 0.580f, 0.945f, 0.25f));
+    st.Colors[ImGuiCol_HeaderHovered]     = C(theme::rgba(0.227f, 0.580f, 0.945f, 0.5f));
+    st.Colors[ImGuiCol_HeaderActive]      = C(theme::ACCENT_ACTIVE);
 
-    st.Colors[ImGuiCol_ScrollbarBg]    = ImVec4(0.04f, 0.04f, 0.05f, 1.0f);
-    st.Colors[ImGuiCol_ScrollbarGrab]  = ImVec4(0.20f, 0.20f, 0.24f, 1.0f);
-    st.Colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(kAccentR, kAccentG, kAccentB, 0.6f);
-    st.Colors[ImGuiCol_ScrollbarGrabActive]  = ImVec4(kAccentR, kAccentG, kAccentB, 1.0f);
+    st.Colors[ImGuiCol_ScrollbarBg]          = C(theme::rgba(0.035f, 0.043f, 0.055f, 1.0f));
+    st.Colors[ImGuiCol_ScrollbarGrab]       = C(theme::SCROLL_GRAB);
+    st.Colors[ImGuiCol_ScrollbarGrabHovered] = C(theme::SCROLL_GRAB_HOV);
+    st.Colors[ImGuiCol_ScrollbarGrabActive]  = C(theme::SCROLL_GRAB_ACT);
 
-    st.Colors[ImGuiCol_ResizeGrip]      = ImVec4(kAccentR, kAccentG, kAccentB, 0.3f);
-    st.Colors[ImGuiCol_ResizeGripHovered] = ImVec4(kAccentR, kAccentG, kAccentB, 0.7f);
-    st.Colors[ImGuiCol_ResizeGripActive]  = ImVec4(kAccentR, kAccentG, kAccentB, 1.0f);
-    st.Colors[ImGuiCol_PlotLines]        = ImVec4(0.6f, 0.6f, 0.65f, 1.0f);
-    st.Colors[ImGuiCol_PlotLinesHovered] = ImVec4(kAccentR, kAccentG, kAccentB, 1.0f);
-    st.Colors[ImGuiCol_PlotHistogram]    = ImVec4(kAccentR, kAccentG, kAccentB, 0.8f);
-    st.Colors[ImGuiCol_NavHighlight]     = ImVec4(kAccentR, kAccentG, kAccentB, 1.0f);
+    st.Colors[ImGuiCol_ResizeGrip]          = C(theme::rgba(0.227f, 0.580f, 0.945f, 0.3f));
+    st.Colors[ImGuiCol_ResizeGripHovered]   = C(theme::ACCENT_HOVERED);
+    st.Colors[ImGuiCol_ResizeGripActive]    = C(theme::ACCENT_ACTIVE);
+    st.Colors[ImGuiCol_PlotLines]           = C(theme::rgba(0.6f, 0.6f, 0.65f, 1.0f));
+    st.Colors[ImGuiCol_PlotLinesHovered]    = C(theme::ACCENT);
+    st.Colors[ImGuiCol_PlotHistogram]       = C(theme::rgba(0.227f, 0.580f, 0.945f, 0.8f));
+    st.Colors[ImGuiCol_NavCursor]           = C(theme::ACCENT);
 }
 
 } // namespace hvh::menu

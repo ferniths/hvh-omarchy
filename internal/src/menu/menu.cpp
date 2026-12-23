@@ -5,11 +5,17 @@
 //   1. toggles the menu window on s.keybinds.menu_key
 //   2. runs panic-key safe-off
 //   3. routes the antiaim-key toggle
-//   4. draws the tab UI + live AA visualizer + resolver readout
+//   4. draws the card-based nav-rail UI + live AA visualizer + resolver readout
 //
 // All feature state lives in hvh::settings() (from core/settings.hpp).
 // The menu never touches raw offsets or the bridge directly; it is a pure
 // view over the settings struct + the antiaim/resolver introspection API.
+//
+// Layout: left nav rail (wordmark + grouped NavItems) | main column of
+// cards (header + fade-in stack + footer strip). The rail/main split is
+// hand-rolled with two BeginChild columns so WindowFrame's awkward
+// absolute-draw params (main_draw/origin/size) stay unused — the contract
+// explicitly permits this.
 
 #include "menu.hpp"
 #include "core/settings.hpp"
@@ -17,6 +23,9 @@
 #include "core/style.hpp"
 #include "bridge.hpp"
 #include "logger.hpp"
+
+#include "widgets.hpp"
+#include "theme.hpp"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -43,17 +52,49 @@ namespace hvh::menu {
 
 namespace {
 
-enum class Tab {
-    Rage,
-    AntiAim,
-    Resolver,
-    Exploits,
-    Visuals,
-    Misc,
-    Config,
+using namespace widgets;
+using namespace theme;
+
+// ---------------------------------------------------------------------------
+// Section / nav model
+// ---------------------------------------------------------------------------
+
+// The 7 sections. `id` doubles as the nav-rail item id and the fade-in
+// container id; `glyph` picks the rail icon.
+struct SectionDef {
+    const char* id;
+    const char* label;      // rail label (title case)
+    const char* header;     // big uppercase title in the content header
+    const char* subtitle;   // one muted line under the header
+    int         glyph;
 };
 
-Tab g_active_tab = Tab::Rage;
+const SectionDef kSections[] = {
+    { "rage",     "Rage",     "RAGE",     "Rapid-fire resolver combo",         GlyphRage },
+    { "antiaim",  "Anti-Aim", "ANTI-AIM", "Fake-lag & desync control",         GlyphAntiAim },
+    { "resolver", "Resolver", "RESOLVER", "Per-enemy shot lockout",            GlyphResolver },
+    { "exploits", "Exploits", "EXPLOITS", "Tick manipulation & peek",          GlyphExploit },
+    { "visuals",  "Visuals",  "VISUALS",  "ESP & screen tweaks",               GlyphVisual },
+    { "misc",     "Misc",     "MISC",     "Trigger, recoil & movement",        GlyphMisc },
+    { "config",   "Config",   "CONFIG",   "Save / load settings",              GlyphConfig },
+};
+constexpr int kSectionCount = 7;
+
+int g_active_section = 0;  // index into kSections
+
+const SectionDef& active_section() { return kSections[g_active_section]; }
+
+// Group captions above the nav rows.
+struct NavGroup {
+    const char* label;
+    int first;   // section index
+    int count;   // number of sections in the group
+};
+const NavGroup kNavGroups[] = {
+    { "MODULES",  0, 4 },   // Rage, AA, Resolver, Exploits
+    { "VISUALS",  4, 2 },   // Visuals, Misc
+    { "SYSTEM",   6, 1 },   // Config
+};
 
 // Keybind-capture targets. The SDL input hook sets one of these when a
 // bind row button is clicked; the next key press fills the corresponding
@@ -122,13 +163,26 @@ void panic_off() {
 }
 
 // ---------------------------------------------------------------------------
-// AA visualizer — two rotated arrows (real vs fake) on a 120x120 sub-window
+// Colors (ImU32 for the hand-drawn parts; ImVec4 where ImGui wants a vec)
 // ---------------------------------------------------------------------------
 
+const ImVec4 kLabelSoft = ImVec4(0.72f, 0.76f, 0.83f, 1.0f);   // row labels
+const ImVec4 kMuted     = ImVec4(0.42f, 0.475f, 0.553f, 1.0f); // captions / dim
+const ImVec4 kTitle     = ImVec4(0.95f, 0.97f, 1.0f, 1.0f);   // header
+const ImVec4 kRealG     = ImVec4(0.30f, 0.90f, 0.45f, 1.0f);  // AA real yaw
+const ImVec4 kFakeR     = ImVec4(0.95f, 0.35f, 0.35f, 1.0f);  // AA fake yaw
+
+// Extract channels from an ImU32 ACCENT.
+float ACCENT_r() { return (float)((ACCENT & 0xFF) >> 0) / 255.0f; }
+float ACCENT_g() { return (float)((ACCENT & 0xFF) >> 8) / 255.0f; }
+float ACCENT_b() { return (float)((ACCENT & 0xFF) >> 16) / 255.0f; }
+const ImVec4 kCapture   = ImVec4(ACCENT_r(), ACCENT_g(), ACCENT_b(), 1.0f);
 void draw_aa_visualizer() {
     const float w = 120.0f, h = 120.0f;
+    // Fixed 120x120 box; the arrows are drawn in absolute coords inside it,
+    // so it must NOT auto-resize to its (empty) content.
     ImGui::BeginChild("aa_vis", ImVec2(w, h),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysAutoResize);
+                      ImGuiChildFlags_Borders);
 
     auto* dl = ImGui::GetWindowDrawList();
     const ImVec2 c = { w * 0.5f, h * 0.5f };
@@ -167,8 +221,8 @@ void draw_aa_visualizer() {
     };
 
     // Green = real, red = fake.
-    arrow(real, IM_COL32(80, 255, 120, 255), "real");
-    arrow(fake, IM_COL32(255, 90, 90, 255), "fake");
+    arrow(real, IM_COL32((int)(kRealG.x * 255), (int)(kRealG.y * 255), (int)(kRealG.z * 255), 255), "real");
+    arrow(fake, IM_COL32((int)(kFakeR.x * 255), (int)(kFakeR.y * 255), (int)(kFakeR.z * 255), 255), "fake");
 
     char num[64];
     std::snprintf(num, sizeof(num), "r:%.1f f:%.1f", real, fake);
@@ -178,80 +232,135 @@ void draw_aa_visualizer() {
 }
 
 // ---------------------------------------------------------------------------
-// Tab bodies
+// Section bodies — each draws its own card stack.
 // ---------------------------------------------------------------------------
 
-void rage_tab() {
+void section_rage() {
     auto& r = settings().ragebot;
 
-    ImGui::Checkbox("enabled", &r.enabled);
-    ImGui::SliderFloat("fov", &r.fov, 0.0f, 180.0f, "%.1f");
-    ImGui::SliderFloat("min dmg", &r.min_dmg, 0.0f, 200.0f, "%.1f");
+    CardBegin("RAGEBOT");
+    RowLabel("Enabled");
+    RowRight(34.0f);
+    ToggleSwitch("rb.en", &r.enabled);
+    RowLabel("FOV");
+    ImGui::SliderFloat("##rb.fov", &r.fov, 0.0f, 180.0f, "%.1f");
+    RowLabel("Min Damage");
+    ImGui::SliderFloat("##rb.mindmg", &r.min_dmg, 0.0f, 200.0f, "%.1f");
     int pen = (int)r.pen_depth;
-    if (ImGui::SliderInt("pen depth", &pen, 0, 8)) { r.pen_depth = (u32)pen; }
+    RowLabel("Penetration Depth");
+    if (ImGui::SliderInt("##rb.pen", &pen, 0, 8)) { r.pen_depth = (u32)pen; }
     static const char* kHitboxes[] = {"Head", "Neck", "Chest", "Stomach", "Pelvis", "Limbs"};
     int hb = (int)r.hitbox;
-    if (ImGui::Combo("hitbox", &hb, kHitboxes, IM_ARRAYSIZE(kHitboxes))) {
+    RowLabel("Hitbox");
+    RowRight(150.0f);
+    if (ImGui::Combo("##rb.hitbox", &hb, kHitboxes, IM_ARRAYSIZE(kHitboxes))) {
         r.hitbox = (u32)hb;
     }
-    ImGui::Checkbox("use resolver", &r.use_resolver);
-    ImGui::Checkbox("auto stop", &r.auto_stop);
-    ImGui::Checkbox("nospread", &r.nospread);
-    ImGui::Checkbox("silent aim", &r.silent_aim);
-    ImGui::Checkbox("autofire", &r.autofire);
-    ImGui::Checkbox("autowall", &r.autowall);
+    CardEnd();
+
+    CardBegin("OPTIONS");
+    RowLabel("Use Resolver");
+    RowGap(10.0f);
+    ToggleSwitch("rb.resolver", &r.use_resolver);
+    RowGap(28.0f);
+    RowLabel("Auto Stop");
+    RowGap(10.0f);
+    ToggleSwitch("rb.autostop", &r.auto_stop);
+    ImGui::NewLine();
+    RowLabel("No Spread");
+    RowGap(10.0f);
+    ToggleSwitch("rb.nospread", &r.nospread);
+    RowGap(28.0f);
+    RowLabel("Silent Aim");
+    RowGap(10.0f);
+    ToggleSwitch("rb.silent", &r.silent_aim);
+    ImGui::NewLine();
+    RowLabel("Auto Fire");
+    RowGap(10.0f);
+    ToggleSwitch("rb.autofire", &r.autofire);
+    RowGap(28.0f);
+    RowLabel("Auto Wall");
+    RowGap(10.0f);
+    ToggleSwitch("rb.autowall", &r.autowall);
+    CardEnd();
 }
 
-void antiaim_tab() {
+void section_antiaim() {
     auto& a = settings().antiaim;
 
-    ImGui::Checkbox("enabled", &a.enabled);
+    CardBegin("MODE");
+    RowLabel("Enabled");
+    RowRight(34.0f);
+    ToggleSwitch("aa.en", &a.enabled);
     static const char* kModes[] = {"Jitter", "Spin", "Desync", "FakeLag", "QuickPeek", "AA on Shot"};
     int mode = (int)a.mode;
-    if (ImGui::Combo("mode", &mode, kModes, IM_ARRAYSIZE(kModes))) {
+    RowLabel("Mode");
+    RowRight(150.0f);
+    if (ImGui::Combo("##aa.mode", &mode, kModes, IM_ARRAYSIZE(kModes))) {
         a.mode = (u32)mode;
     }
-    ImGui::SliderFloat("jitter range", &a.jitter_range, 0.0f, 360.0f, "%.1f");
-    ImGui::SliderFloat("spin speed", &a.spin_speed, 0.0f, 10.0f, "%.2f");
+    CardEnd();
 
+    CardBegin("TUNING");
+    RowLabel("Jitter Range");
+    ImGui::SliderFloat("##aa.jitter", &a.jitter_range, 0.0f, 360.0f, "%.1f");
+    RowLabel("Spin Speed");
+    ImGui::SliderFloat("##aa.spin", &a.spin_speed, 0.0f, 10.0f, "%.2f");
     static const char* kPitch[] = {"Down", "Up", "Zero", "Shot"};
     int pm = (int)a.pitch_mode;
-    if (ImGui::Combo("pitch mode", &pm, kPitch, IM_ARRAYSIZE(kPitch))) {
+    RowLabel("Pitch Mode");
+    RowRight(150.0f);
+    if (ImGui::Combo("##aa.pitch", &pm, kPitch, IM_ARRAYSIZE(kPitch))) {
         a.pitch_mode = (u32)pm;
     }
     int chokes = (int)a.fakelag_chokes;
-    if (ImGui::SliderInt("fakelag chokes", &chokes, 0, 64)) { a.fakelag_chokes = (u32)chokes; }
-    ImGui::Checkbox("on shot", &a.on_shot);
-    ImGui::Checkbox("correct movement", &a.correct_movement);
-    ImGui::Checkbox("backstab avoid", &a.backstab_avoid);
+    RowLabel("FakeLag Chokes");
+    if (ImGui::SliderInt("##aa.chokes", &chokes, 0, 64)) { a.fakelag_chokes = (u32)chokes; }
+    RowLabel("On Shot");
+    RowGap(10.0f);
+    ToggleSwitch("aa.onshot", &a.on_shot);
+    RowGap(28.0f);
+    RowLabel("Correct Movement");
+    RowGap(10.0f);
+    ToggleSwitch("aa.correct", &a.correct_movement);
+    ImGui::NewLine();
+    RowLabel("Backstab Avoid");
+    RowGap(10.0f);
+    ToggleSwitch("aa.backstab", &a.backstab_avoid);
+    CardEnd();
 
-    ImGui::Separator();
-    ImGui::Text("live AA visualizer (real vs fake)");
+    CardBegin("LIVE ANTI-AIM");
     draw_aa_visualizer();
-
     // Resolver readout alongside the visualizer.
     auto& rs = settings().resolver;
     char line[128];
     std::snprintf(line, sizeof(line),
                   "resolver: enabled=%s mode=%u brute=%u",
                   rs.enabled ? "yes" : "no", rs.mode, rs.brute);
-    ImGui::Text("%s", line);
+    ImGui::TextColored(kLabelSoft, "%s", line);
+    CardEnd();
 }
 
-void resolver_tab() {
+void section_resolver() {
     auto& r = settings().resolver;
 
-    ImGui::Checkbox("enabled", &r.enabled);
+    CardBegin("RESOLVER");
+    RowLabel("Enabled");
+    RowRight(34.0f);
+    ToggleSwitch("rs.en", &r.enabled);
     static const char* kModes[] = {"Default", "Brute", "Animation", "Shot-based"};
     int mode = (int)r.mode;
-    if (ImGui::Combo("mode", &mode, kModes, IM_ARRAYSIZE(kModes))) {
+    RowLabel("Mode");
+    RowRight(150.0f);
+    if (ImGui::Combo("##rs.mode", &mode, kModes, IM_ARRAYSIZE(kModes))) {
         r.mode = (u32)mode;
     }
+    RowLabel("Brute Window");
+    int brute = (int)r.brute;
+    if (ImGui::SliderInt("##rs.brute", &brute, 0, 64)) { r.brute = (u32)brute; }
+    CardEnd();
 
-    ImGui::Separator();
-    ImGui::Text("per-enemy resolver state (from bridge)");
-    ImGui::BeginChild("resolver_list", ImVec2(0, 160),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysAutoResize);
+    CardBegin("ENEMIES (BRIDGE)");
     // The bridge is opened exactly once by the lib entry; the pointer is
     // cached and re-used every frame (see bridge.cpp in the core subagent).
     // We use the read_bridge() seq-lock helper for a tear-free snapshot.
@@ -264,14 +373,17 @@ void resolver_tab() {
             // (leaving room for the trailing NUL) so we never print
             // uninitialized bytes past a short name.
             const size_t namelen = strnlen((const char*)e.name, sizeof(e.name) - 1);
-            char row[160];
-            std::snprintf(row, sizeof(row),
-                          "slot %u  %-30.*s  mode=%u  %s",
-                          e.slot,
-                          (int)namelen, (const char*)e.name,
-                          e.resolver_mode,
-                          e.resolver_locked ? "LOCKED" : "BRUTE");
-            ImGui::Text("%s", row);
+            char name[32];
+            std::snprintf(name, sizeof(name), "%.*s", (int)namelen, (const char*)e.name);
+            // slot / name / lock-state word, padded monospace-ish. The state
+            // word is tinted green when locked, red when brute-forcing.
+            ImGui::TextColored(kLabelSoft, "%-4u %-24.24s  ", e.slot, name);
+            ImGui::SameLine(0, 0);
+            if (e.resolver_locked) {
+                ImGui::TextColored(kRealG, "LOCKED");
+            } else {
+                ImGui::TextColored(kFakeR, "BRUTE");
+            }
         }
         if (snap.enemy_count == 0) {
             ImGui::TextDisabled("(no enemies in bridge)");
@@ -279,34 +391,74 @@ void resolver_tab() {
     } else {
         ImGui::TextDisabled("(bridge not ready)");
     }
-    ImGui::EndChild();
+    CardEnd();
 }
 
-void exploits_tab() {
+void section_exploits() {
     auto& e = settings().exploits;
 
-    ImGui::Checkbox("enabled", &e.enabled);
-    ImGui::Checkbox("double tap", &e.double_tap);
-    ImGui::Checkbox("backtrack", &e.backtrack);
+    CardBegin("EXPLOITS");
+    RowLabel("Enabled");
+    RowRight(34.0f);
+    ToggleSwitch("ex.en", &e.enabled);
+    RowLabel("Double Tap");
+    RowRight(34.0f);
+    ToggleSwitch("ex.double", &e.double_tap);
+    RowLabel("Backtrack");
+    RowRight(34.0f);
+    ToggleSwitch("ex.backtrack", &e.backtrack);
     int bt = (int)e.backtrack_ticks;
-    if (ImGui::SliderInt("backtrack ticks", &bt, 0, 64)) { e.backtrack_ticks = (u32)bt; }
-    ImGui::Checkbox("quick peek", &e.quick_peek);
-    ImGui::Checkbox("tickbase", &e.tickbase);
+    if (e.backtrack) {
+        RowLabel("Backtrack Ticks");
+        if (ImGui::SliderInt("##ex.bt", &bt, 0, 64)) { e.backtrack_ticks = (u32)bt; }
+    }
+    RowLabel("Quick Peek");
+    RowRight(34.0f);
+    ToggleSwitch("ex.peek", &e.quick_peek);
+    RowLabel("Tickbase");
+    RowRight(34.0f);
+    ToggleSwitch("ex.tickbase", &e.tickbase);
+    CardEnd();
 }
 
-void visuals_tab() {
+void section_visuals() {
     auto& s = settings();
     auto& e = s.esp;
 
-    ImGui::Checkbox("esp", &e.enabled);
+    CardBegin("ESP");
+    RowLabel("ESP");
+    RowRight(34.0f);
+    ToggleSwitch("esp.en", &e.enabled);
     ImGui::Indent(12.0f);
-    ImGui::Checkbox("box", &e.box);
-    ImGui::Checkbox("health", &e.health);
-    ImGui::Checkbox("armor", &e.armor);
-    ImGui::Checkbox("name", &e.name);
-    ImGui::Checkbox("distance", &e.distance);
-    ImGui::Checkbox("weapon", &e.weapon);
-    ImGui::Checkbox("box fill", &e.box_fill);
+    RowLabel("Box");
+    RowGap(10.0f);
+    ToggleSwitch("esp.box", &e.box);
+    RowGap(28.0f);
+    RowLabel("Health");
+    RowGap(10.0f);
+    ToggleSwitch("esp.health", &e.health);
+    ImGui::NewLine();
+    RowLabel("Armor");
+    RowGap(10.0f);
+    ToggleSwitch("esp.armor", &e.armor);
+    RowGap(28.0f);
+    RowLabel("Name");
+    RowGap(10.0f);
+    ToggleSwitch("esp.name", &e.name);
+    ImGui::NewLine();
+    RowLabel("Distance");
+    RowGap(10.0f);
+    ToggleSwitch("esp.distance", &e.distance);
+    RowGap(28.0f);
+    RowLabel("Weapon");
+    RowGap(10.0f);
+    ToggleSwitch("esp.weapon", &e.weapon);
+    ImGui::NewLine();
+    RowLabel("Box Fill");
+    RowGap(10.0f);
+    ToggleSwitch("esp.fill", &e.box_fill);
+    ImGui::Unindent(12.0f);
+    RowLabel("BOX COLOR");
     // ColorEdit4 works on float[4]; we copy into the [u8;4] field on change.
     float col[4] = {
         (float)e.colors[0] / 255.0f,
@@ -314,59 +466,87 @@ void visuals_tab() {
         (float)e.colors[2] / 255.0f,
         (float)e.colors[3] / 255.0f,
     };
-    if (ImGui::ColorEdit4("box color", col)) {
+    RowRight(190.0f);
+    if (ImGui::ColorEdit4("##esp.color", col)) {
         e.colors[0] = (u8)(col[0] * 255.0f + 0.5f);
         e.colors[1] = (u8)(col[1] * 255.0f + 0.5f);
         e.colors[2] = (u8)(col[2] * 255.0f + 0.5f);
         e.colors[3] = (u8)(col[3] * 255.0f + 0.5f);
     }
-    ImGui::Unindent(12.0f);
+    CardEnd();
 
-    ImGui::Separator();
-    ImGui::Checkbox("fov changer", &s.fov_changer.enabled);
+    CardBegin("MISC VISUALS");
+    RowLabel("Fov Changer");
+    RowRight(34.0f);
+    ToggleSwitch("fov.en", &s.fov_changer.enabled);
     if (s.fov_changer.enabled) {
+        RowLabel("FOV Value");
         int fov_i = (int)s.fov_changer.value;
-        if (ImGui::SliderInt("fov value", &fov_i, 1, 180)) { s.fov_changer.value = (u32)fov_i; }
+        if (ImGui::SliderInt("##fov.val", &fov_i, 1, 180)) { s.fov_changer.value = (u32)fov_i; }
     }
-    ImGui::Checkbox("no flash", &s.no_flash.enabled);
+    RowLabel("No Flash");
+    RowRight(34.0f);
+    ToggleSwitch("noflash.en", &s.no_flash.enabled);
+    CardEnd();
 }
 
-void misc_tab() {
+void section_misc() {
     auto& s = settings();
     auto& t = s.triggerbot;
     auto& m = s.movement;
     auto& k = s.keybinds;
 
-    ImGui::Text("triggerbot");
-    ImGui::Checkbox("enabled", &t.enabled);
+    CardBegin("TRIGGERBOT");
+    RowLabel("Enabled");
+    RowRight(34.0f);
+    ToggleSwitch("tr.en", &t.enabled);
     int prob = (int)t.probability;
-    if (ImGui::SliderInt("probability %", &prob, 0, 100)) { t.probability = (u32)prob; }
+    RowLabel("Probability");
+    if (ImGui::SliderInt("##tr.prob", &prob, 0, 100)) { t.probability = (u32)prob; }
     int dly = (int)t.delay;
-    if (ImGui::SliderInt("delay (ms)", &dly, 0, 200)) { t.delay = (u32)dly; }
-    ImGui::SliderFloat("crosshair radius", &t.crosshair_radius, 0.0f, 200.0f, "%.1f");
-    ImGui::Checkbox("nospread", &t.nospread);
+    RowLabel("Delay (ms)");
+    if (ImGui::SliderInt("##tr.delay", &dly, 0, 200)) { t.delay = (u32)dly; }
+    RowLabel("Crosshair Radius");
+    ImGui::SliderFloat("##tr.radius", &t.crosshair_radius, 0.0f, 200.0f, "%.1f");
+    RowLabel("No Spread");
+    RowRight(34.0f);
+    ToggleSwitch("tr.nospread", &t.nospread);
+    CardEnd();
 
-    ImGui::Separator();
-    ImGui::Text("rcs");
-    ImGui::Checkbox("enabled", &s.rcs.enabled);
-    ImGui::SliderFloat("smooth", &s.rcs.smooth, 0.0f, 1.0f, "%.2f");
+    CardBegin("RECOIL + MOVEMENT");
+    RowLabel("RCS");
+    RowRight(34.0f);
+    ToggleSwitch("rcs.en", &s.rcs.enabled);
+    RowLabel("Smooth");
+    ImGui::SliderFloat("##rcs.smooth", &s.rcs.smooth, 0.0f, 1.0f, "%.2f");
+    RowLabel("Auto Strafe");
+    RowGap(10.0f);
+    ToggleSwitch("mv.strafe", &m.auto_strafe);
+    RowGap(28.0f);
+    RowLabel("Jump Bug");
+    RowGap(10.0f);
+    ToggleSwitch("mv.jump", &m.jump_bug);
+    ImGui::NewLine();
+    RowLabel("Edge Bug");
+    RowGap(10.0f);
+    ToggleSwitch("mv.edge", &m.edge_bug);
+    CardEnd();
 
-    ImGui::Separator();
-    ImGui::Text("movement");
-    ImGui::Checkbox("auto strafe", &m.auto_strafe);
-    ImGui::Checkbox("jump bug", &m.jump_bug);
-    ImGui::Checkbox("edge bug", &m.edge_bug);
-
-    ImGui::Separator();
-    ImGui::Text("keybinds");
+    CardBegin("KEYBINDS");
     {
         char b[64];
-        std::snprintf(b, sizeof(b), "menu key: %s  [click to rebind]", key_label(k.menu_key));
-        if (ImGui::Button(b)) g_capture = Capture::Menu;
-        std::snprintf(b, sizeof(b), "panic key: %s  [click to rebind]", key_label(k.panic_key));
-        if (ImGui::Button(b)) g_capture = Capture::Panic;
-        std::snprintf(b, sizeof(b), "aa key: %s  [click to rebind]", key_label(k.antiaim_key));
-        if (ImGui::Button(b)) g_capture = Capture::Antiaim;
+        RowLabel("MENU");
+        RowRight(110.0f);
+        std::snprintf(b, sizeof(b), "%s", key_label(k.menu_key));
+        if (ImGui::Button(b, ImVec2(110.0f, 0.0f))) { g_capture = Capture::Menu; }
+        RowLabel("PANIC");
+        RowRight(110.0f);
+        std::snprintf(b, sizeof(b), "%s", key_label(k.panic_key));
+        if (ImGui::Button(b, ImVec2(110.0f, 0.0f))) { g_capture = Capture::Panic; }
+        RowLabel("ANTI-AIM");
+        RowRight(110.0f);
+        std::snprintf(b, sizeof(b), "%s", key_label(k.antiaim_key));
+        if (ImGui::Button(b, ImVec2(110.0f, 0.0f))) { g_capture = Capture::Antiaim; }
 
         if (g_capture != Capture::None) {
             // Show an "press a key" banner. The key press is captured either
@@ -374,81 +554,167 @@ void misc_tab() {
             // below.
             ImGui::Separator();
             char cap[48];
-            std::snprintf(cap, sizeof(cap), "press any key to rebind...");
-            ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", cap);
+            std::snprintf(cap, sizeof(cap), "press a key...");
+            ImGui::TextColored(kCapture, "%s", cap);
         }
     }
+    CardEnd();
 
-    ImGui::Separator();
-    ImGui::Checkbox("debug", &s.debug.enabled);
+    CardBegin("DEBUG");
+    RowLabel("Debug");
+    RowRight(34.0f);
+    ToggleSwitch("dbg.en", &s.debug.enabled);
+    CardEnd();
 }
 
-void config_tab() {
+void section_config() {
     static char name_buf[64] = "";
-    ImGui::InputText("config name", name_buf, sizeof(name_buf));
 
+    CardBegin("CONFIGS");
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::InputTextWithHint("##cfg.name", "config name", name_buf, sizeof(name_buf),
+                             ImGuiInputTextFlags_CharsNoBlank);
     ImGui::SameLine();
-    if (ImGui::Button("save") && name_buf[0]) {
-        config::save(name_buf);
+    if (ImGui::Button("save")) {
+        if (name_buf[0]) config::save(name_buf);
     }
     ImGui::SameLine();
-    if (ImGui::Button("load") && name_buf[0]) {
-        config::load(name_buf);
+    if (ImGui::Button("load")) {
+        if (name_buf[0]) config::load(name_buf);
     }
 
     ImGui::Separator();
     auto cfgs = config::list();
-    ImGui::Text("saved configs (%zu):", cfgs.size());
-    for (auto& c : cfgs) {
-        char row[96];
-        std::snprintf(row, sizeof(row), "  %s", c.c_str());
-        if (ImGui::Selectable(row, false, 0, ImVec2(0, 0))) {
-            std::strncpy(name_buf, c.c_str(), sizeof(name_buf) - 1);
-            name_buf[sizeof(name_buf) - 1] = 0;
-        }
-    }
     if (cfgs.empty()) {
-        ImGui::TextDisabled("  (none — save one first)");
+        ImGui::TextDisabled("(none — save one first)");
+    } else {
+        for (auto& c : cfgs) {
+            if (ImGui::Selectable(c.c_str(), false, 0, ImVec2(0, 0))) {
+                std::strncpy(name_buf, c.c_str(), sizeof(name_buf) - 1);
+                name_buf[sizeof(name_buf) - 1] = 0;
+            }
+        }
     }
 
     ImGui::Separator();
     if (ImGui::Button("delete current") && name_buf[0]) {
         std::remove((config::dir() + "/" + name_buf + ".json").c_str());
     }
+    CardEnd();
 }
 
-void tab_body() {
-    switch (g_active_tab) {
-        case Tab::Rage: rage_tab(); break;
-        case Tab::AntiAim: antiaim_tab(); break;
-        case Tab::Resolver: resolver_tab(); break;
-        case Tab::Exploits: exploits_tab(); break;
-        case Tab::Visuals: visuals_tab(); break;
-        case Tab::Misc: misc_tab(); break;
-        case Tab::Config: config_tab(); break;
+// ---------------------------------------------------------------------------
+// Content column — header + fade-in card stack + footer
+// ---------------------------------------------------------------------------
+
+void content_main() {
+    auto& sec = active_section();
+
+    // Header row: big uppercase section name + muted one-line subtitle.
+    ImGui::TextColored(kTitle, "%s", sec.header);
+    ImGui::SameLine(24, 0);
+    ImGui::TextColored(kMuted, "%s", sec.subtitle);
+    ImGui::Separator();
+
+    // Card stack in a scroll region: fills the column above the footer,
+    // scrolls only when content overflows.
+    ImGui::BeginChild("cardstack", ImVec2(0, -36.0f));
+    {
+        // Fade-in container, retriggered by a new id per section.
+        char fade_id[64];
+        std::snprintf(fade_id, sizeof(fade_id), "fade:%s", sec.id);
+        FadeInBegin(fade_id);
+        switch (g_active_section) {
+            case 0: section_rage(); break;
+            case 1: section_antiaim(); break;
+            case 2: section_resolver(); break;
+            case 3: section_exploits(); break;
+            case 4: section_visuals(); break;
+            case 5: section_misc(); break;
+            case 6: section_config(); break;
+        }
+        FadeInEnd();
+    }
+    ImGui::EndChild();
+
+    // Footer strip — pinned below the scroll region.
+    BridgeSnapshot snap{};
+    hvh::read_bridge(snap);
+    const bool ready = snap.magic == hvh::BRIDGE_MAGIC && snap.ready;
+    ImGui::Separator();
+    StatusDot("bridge", ready ? IM_COL32(80, 200, 120, 255) : (ImU32)ACCENT);
+    ImGui::SameLine(8);
+    char foot[96];
+    std::snprintf(foot, sizeof(foot), "BRIDGE: %s   TICK: %u",
+                   ready ? "READY" : "OFF", snap.tick);
+    ImGui::TextColored(kMuted, "%s", foot);
+    // Right-aligned active section name.
+    float w = ImGui::GetContentRegionAvail().x;
+    char secname[32];
+    std::snprintf(secname, sizeof(secname), "%s", sec.header);
+    float tw = ImGui::CalcTextSize(secname).x;
+    if (w > tw + 16.0f) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - tw) * 0.5f + 8.0f);
+        ImGui::TextColored(kMuted, "%s", secname);
     }
 }
 
-void tab_bar() {
-    auto tabs = std::vector<std::pair<Tab, const char*>>{
-        {Tab::Rage, "Rage"},
-        {Tab::AntiAim, "Anti-Aim"},
-        {Tab::Resolver, "Resolver"},
-        {Tab::Exploits, "Exploits"},
-        {Tab::Visuals, "Visuals"},
-        {Tab::Misc, "Misc"},
-        {Tab::Config, "Config"},
-    };
-    if (ImGui::BeginTabBar("hvh_tabs")) {
-        for (auto& [id, label] : tabs) {
-            if (ImGui::BeginTabItem(label)) {
-                g_active_tab = id;
-                tab_body();
-                ImGui::EndTabItem();
+// ---------------------------------------------------------------------------
+// Nav rail — wordmark + grouped NavItems
+// ---------------------------------------------------------------------------
+
+void draw_nav_rail() {
+    // Wordmark + subtitle.
+    ImGui::TextColored(kTitle, "OMARCHY");
+    ImGui::TextColored(kMuted, "COUNTER-STRIKE 2");
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0, 6));
+
+    for (auto& g : kNavGroups) {
+        // Small-caps group caption.
+        ImGui::Dummy(ImVec2(0, 12));
+        ImGui::TextColored(kMuted, g.label);
+        for (int i = g.first; i < g.first + g.count; ++i) {
+            auto& s = kSections[i];
+            const bool active = (i == g_active_section);
+            if (NavItem(s.id, s.label, s.glyph, active)) {
+                g_active_section = i;
             }
         }
-        ImGui::EndTabBar();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Window shell — hand-rolled two-child split (rail | main column)
+// ---------------------------------------------------------------------------
+
+void render_window() {
+    auto& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f - 350.0f,
+                                   io.DisplaySize.y * 0.5f - 240.0f));
+    ImGui::SetNextWindowSize(ImVec2(700, 480), ImGuiCond_FirstUseEver);
+    ImGui::Begin("hvh", nullptr,
+                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+                 ImGuiWindowFlags_NoTitleBar |
+                 ImGuiWindowFlags_NoResize |
+                 ImGuiWindowFlags_NoMove);
+
+    // Nav rail fills the full window height (fixed 185px wide); the main
+    // column takes the rest. No auto-resize on these two: they are the
+    // fixed shell, only the card stack inside maincol scrolls.
+    ImGui::BeginChild("navrail", ImVec2(185.0f, 0.0f),
+                      ImGuiChildFlags_Borders);
+    draw_nav_rail();
+    ImGui::EndChild();
+
+    ImGui::SameLine(0.0f, 0.0f);
+
+    ImGui::BeginChild("maincol", ImVec2(0.0f, 0.0f),
+                      ImGuiChildFlags_Borders);
+    content_main();
+    ImGui::EndChild();
+
+    ImGui::End();
 }
 
 // ---------------------------------------------------------------------------
@@ -477,8 +743,6 @@ static inline bool key_down(ImGuiKey key) {
 // of declaring a symbol we can't reliably match, we drive the key state
 // directly from the SDL event stream: key_code_down() is polled from
 // poll_event's key-down handler and cached here.
-static int g_cached_sdl_keydown = 0; // last SDL keycode pressed (menu binds)
-
 namespace {
 // Best-effort mapping for the keys the menu actually binds: the
 // defaults are INSERT / F9 / B, plus anything the user rebinds to a key
@@ -629,26 +893,7 @@ void render() {
 
     if (!g_menu_open) return;
 
-    // --- draw the window ---
-    auto& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.02f, io.DisplaySize.y * 0.02f));
-    ImGui::SetNextWindowSize(ImVec2(520, 480), ImGuiCond_FirstUseEver);
-    ImGui::Begin("HvH", nullptr,
-                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
-                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize);
-
-    // Header row with a live bridge status dot.
-    BridgeSnapshot snap{};
-    hvh::read_bridge(snap);
-    bool ready = snap.magic == hvh::BRIDGE_MAGIC && snap.ready;
-    char status[64];
-    std::snprintf(status, sizeof(status), "bridge: %s  tick=%u",
-                  ready ? "ready" : "off", snap.tick);
-    ImGui::TextColored(ready ? ImVec4(0.3f, 0.9f, 0.4f, 1) : ImVec4(0.9f, 0.3f, 0.3f, 1),
-                       "%s", status);
-    ImGui::Separator();
-    tab_bar();
-    ImGui::End();
+    render_window();
 }
 
 void poll_event(const SDL_Event& ev) {
@@ -673,4 +918,3 @@ void poll_event(const SDL_Event& ev) {
 }
 
 } // namespace hvh::menu
-
