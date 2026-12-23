@@ -408,10 +408,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
         return 1;
     }
-    if (!SDL_Vulkan_CreateSurface(win, g_inst, nullptr, &g_surf)) {
-        std::fprintf(stderr, "SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
-        return 1;
-    }
 
     int w = 0, h = 0;
     SDL_GetWindowSize(win, &w, &h);

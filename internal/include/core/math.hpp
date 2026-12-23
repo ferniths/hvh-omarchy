@@ -6,6 +6,7 @@
 
 #pragma once
 #include <cmath>
+#include "bridge.hpp"  // f32/u32/u64 aliases
 
 namespace hvh {
 

@@ -297,16 +297,18 @@ bool imgui_backend_init(VkQueue q) {
     // window through a stable public getter, so we initialize with a null
     // window. Keyboard input still flows via SDL_PollEvent +
     // ImGui_ImplSDL3_ProcessEvent, which is all the menu needs.
-    if (SDL_GetInstance()) {
-        ImGui_ImplSDL3_InitForVulkan(nullptr, nullptr);
-    }
+    ImGui_ImplSDL3_InitForVulkan(nullptr);
     return true;
 }
 
 // ---- render + shims -----------------------------------------------------
 
 void render_overlay(VkQueue q, const VkPresentInfoKHR* p) {
-    if (!ImGui::GetCurrentContext() || !g_device) return;
+    // Nothing else in libhvh.so creates the overlay's ImGui context
+    // (only tools/preview does, separate target). Without this the
+    // guard below returns forever and the present hook renders nothing.
+    if (!ImGui::GetCurrentContext()) ImGui::CreateContext();
+    if (!g_device) return;
 
     if (g_extent.width == 0 || g_extent.height == 0) {
         g_extent.width = static_cast<uint32_t>(ImGui::GetIO().DisplaySize.x);

@@ -20,12 +20,30 @@ mod player;
 
 use memory::Process;
 use offsets::OffsetsTable;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
 const PROCESS_NAME: &str = "cs2";
+
+/// The canonical offsets table lives at <repo>/offsets/offsets.json. Resolve
+/// it from the executable's location (target/release/hvh-external -> repo
+/// root) rather than the caller's CWD, so ./inject.sh and
+/// ./refresh_offsets.sh always agree on the same file, no matter which
+/// directory they are launched from.
+fn repo_offsets_path() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        // .../target/release/hvh-external -> .../target/release -> .../target -> repo
+        if let Some(root) = exe.ancestors().nth(3) {
+            let p = root.join("offsets").join("offsets.json");
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    Path::new("offsets").join("offsets.json").into()
+}
 
 #[derive(Error, Debug)]
 enum Fatal {
@@ -72,7 +90,7 @@ fn main() -> Result<(), Fatal> {
             .parse()
             .map_err(|_| Fatal::Offsets("bad pid".into()))?;
         let proc = Process::new(pid);
-        let off = offsets::resolve(&proc, "offsets/offsets.json")
+        let off = offsets::resolve(&proc, repo_offsets_path().to_str().unwrap_or("offsets/offsets.json"))
             .map_err(|e| Fatal::Offsets(e))?;
         println!("{}", serde_json::to_string_pretty(&off).unwrap_or_default());
         return Ok(());
@@ -110,7 +128,7 @@ fn main() -> Result<(), Fatal> {
     log::info(&format!("shm path: {}", shared::BRIDGE_SHM_NAME));
     log::info(&format!("bridge size: {} bytes", std::mem::size_of::<shared::HvHvBridge>()));
 
-    let offsets_json = config_dir.parent().map(|p| p.join("offsets.json")).unwrap_or_else(|| PathBuf::from("offsets.json"));
+    let offsets_json = repo_offsets_path();
     let last_json = config_dir.join("last.json");
     let mut off = resolve_with_fallback(&proc, &offsets_json, &last_json)?;
     log::info(&format!("offsets resolved (version {})", off.version));

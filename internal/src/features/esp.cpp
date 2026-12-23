@@ -114,7 +114,7 @@ void render() {
         if (esp.name) {
             char nm[33];
             int n = 0;
-            while (n < 32 && e.name[n]) nm[n] = (char)e.name[n++];
+            while (n < 32 && e.name[n]) { nm[n] = (char)e.name[n]; ++n; }
             nm[n] = 0;
             dl->AddText(ImVec2(x0, y0 - 16.0f), line, nm);
         }

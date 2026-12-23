@@ -190,7 +190,7 @@ impl Process {
     /// Read a whole module's .text via the mem fd (sequential, large).
     #[cfg(unix)]
     pub fn dump_module(&self, address: usize) -> Vec<u8> {
-        use std::os::unix::fs::AsRawFd;
+        use std::os::fd::AsRawFd;
         let size = self.module_size(address);
         let mut buf = vec![0u8; size];
         let got = unsafe {

@@ -28,7 +28,13 @@ u32 field_offset(const char* class_name, const char* field);
 template <std::size_t N>
 constexpr u32 field_hash(const char (&name)[N]) {
     u32 h = 0x811C9DC5u;
-    for (const char c : name) { h ^= (u32)(unsigned char)c; h *= 0x01000193u; }
+    // Stop at the NUL: must match schema::fnv1a() (which also stops at NUL)
+    // so precomputed hashes compare equal to runtime field-table hashes.
+    // N is the literal size incl. the terminator, so iterate N-1 bytes.
+    for (std::size_t i = 0; i + 1 < N; ++i) {
+        h ^= (u32)(unsigned char)name[i];
+        h *= 0x01000193u;
+    }
     return h;
 }
 

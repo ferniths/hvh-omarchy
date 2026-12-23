@@ -7,7 +7,8 @@
 
 namespace hvh::logger {
 
-// Appends to $HOME/.hvh/hvh.log; falls back to /tmp/hvh.log if HOME is not set.
+// Appends to $XDG_CONFIG_HOME/hvh/hvh_internal.log (else
+// ~/.config/hvh/hvh_internal.log); falls back to /tmp/hvh.log if neither.
 // Thread-safe via a global mutex around the write.
 void init();
 void write(const char* fmt, ...);

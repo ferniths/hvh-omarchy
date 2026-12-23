@@ -62,7 +62,10 @@ if [[ $SKIP_EXTERNAL -eq 0 ]]; then
             exit 1
         fi
         echo "starting hvh-external in background..."
-        nohup "$EXTERNAL_BIN" cs2 >/tmp/hvh-external.log 2>&1 &
+        # No positional arg: main.rs treats it as config_dir, and PROCESS_NAME
+        # is already the const "cs2" inside the binary. Passing it here would
+        # create a stray ./cs2/ directory and park last.json in the wrong place.
+        nohup "$EXTERNAL_BIN" >/tmp/hvh-external.log 2>&1 &
         sleep 0.5
     fi
 fi
@@ -94,22 +97,23 @@ if [[ $USE_GDB -eq 1 ]]; then
     # GDB fallback: dlopen via a single gdb -batch. TracerPid is visible in
     # /proc/<pid>/status during the call; the game sees it.
     echo "gdb injecting..."
+    rc=0
     sudo gdb -batch-silent -p "$CS2_PID" \
         -ex "call (void*)dlopen(\"$LIB\", 2)" \
         -ex detach \
-        -ex quit
-    rc=$?
+        -ex quit || rc=$?
 else
     # Default: ptrace injector.
     echo "injecting via hvh-inject..."
     # Run the injector as the cs2 owner. If we are root, that's the user;
-    # otherwise sudo is required.
+    # otherwise sudo is required. `|| rc=$?` because set -e would otherwise
+    # exit here and the failure report below would never print.
+    rc=0
     if [[ $EUID -eq 0 ]]; then
-        "$INJECTOR" "$CS2_PID" "$LIB"
+        "$INJECTOR" "$CS2_PID" "$LIB" || rc=$?
     else
-        sudo "$INJECTOR" "$CS2_PID" "$LIB"
+        sudo "$INJECTOR" "$CS2_PID" "$LIB" || rc=$?
     fi
-    rc=$?
 fi
 
 if [[ $rc -eq 0 ]]; then

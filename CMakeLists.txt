@@ -95,10 +95,13 @@ target_compile_options(hvh PRIVATE
     -fno-rtti
     -fvisibility=hidden
     -fvisibility-inlines-hidden
-    -Wl,--gc-sections
     -Wall
     -Wno-unused-parameter
 )
+
+# Linker flags live on the link line; in compile options -Wl,* is dropped
+# by gcc when not linking, so --gc-sections never reached ld.
+target_link_options(hvh PRIVATE -Wl,--gc-sections)
 
 # Link the vulkan loader, SDL3, dl, pthread, and the vendored funchook.
 target_link_libraries(hvh PRIVATE

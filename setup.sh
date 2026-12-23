@@ -38,11 +38,13 @@ die()    { printf '  \033[31mfail\033[0m %s\n' "$1" >&2; exit 1; }
 # --- 1. dependencies ------------------------------------------------------
 if [[ $SKIP_DEPS -eq 0 ]]; then
     banner "1/4 installing build dependencies (pacman)"
-    # sdl3: the menu input backend; vulkan-headers/loader: the overlay hook;
+    # sdl3: the menu input backend; vulkan-headers + vulkan-icd-loader: the
+    # overlay hook (Arch names the loader package vulkan-icd-loader, not
+    # vulkan-loader — the latter doesn't exist in any Arch repo);
     # the rest is the standard toolchain + rust.
     sudo pacman -S --needed --noconfirm \
-        base-devel cmake rustup vulkan-headers vulkan-loader sdl3 gdb || \
-        die "pacman failed — install manually: base-devel cmake rustup vulkan-headers vulkan-loader sdl3 gdb"
+        base-devel cmake rustup vulkan-headers vulkan-icd-loader sdl3 gdb || \
+        die "pacman failed — install manually: base-devel cmake rustup vulkan-headers vulkan-icd-loader sdl3 gdb"
     # rustup ships without a default toolchain on some setups.
     if ! command -v cargo >/dev/null 2>&1; then
         rustup toolchain install stable >/dev/null

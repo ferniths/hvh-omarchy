@@ -196,7 +196,7 @@ pub fn install_signal_handlers() -> bool {
         let prev_int: libc::sigaction = std::mem::zeroed();
         let prev_term: libc::sigaction = std::mem::zeroed();
         let mut act: libc::sigaction = std::mem::zeroed();
-        act.sa_handler = handler as libc::sighandler_t;
+        act.sa_sigaction = handler as libc::sighandler_t;
 
         let r_int = libc::sigaction(libc::SIGINT, &act, std::ptr::null_mut());
         let r_term = libc::sigaction(libc::SIGTERM, &act, std::ptr::null_mut());

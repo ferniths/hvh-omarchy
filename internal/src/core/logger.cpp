@@ -1,6 +1,7 @@
 // logger.cpp — append-only file logger for libhvh.so.
 //
-// Writes to $HOME/.hvh/hvh.log (falls back to /tmp/hvh.log). A single
+// Writes to $XDG_CONFIG_HOME/hvh/hvh_internal.log (else
+// ~/.config/hvh/hvh_internal.log, else /tmp/hvh.log). A single
 // global FILE* + a spinlock-free atomic guard is enough for the hook
 // thread + menu thread.
 
@@ -15,7 +16,15 @@
 #include <mutex>
 #include <thread>
 #include <map>
+#include <string>
 #include <chrono>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define HVH_MKDIR(p) _mkdir(p)
+#else
+#define HVH_MKDIR(p) mkdir((p), 0755)
+#endif
 
 namespace hvh::logger {
 
@@ -30,12 +39,34 @@ void init() {
     if (g_fp) return;
 
     char path[512] = "/tmp/hvh.log";
-    if (const char* home = std::getenv("HOME")) {
-        std::snprintf(path, sizeof(path), "%s/.hvh/hvh.log", home);
+    int made_dir = 0;
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME")) {
+        if (xdg && *xdg) {
+            std::snprintf(path, sizeof(path), "%s/hvh/hvh_internal.log", xdg);
+            made_dir = 1;
+        } else if (const char* home = std::getenv("HOME")) {
+            std::snprintf(path, sizeof(path), "%s/.config/hvh/hvh_internal.log", home);
+            made_dir = 1;
+        }
+    } else if (const char* home = std::getenv("HOME")) {
+        std::snprintf(path, sizeof(path), "%s/.config/hvh/hvh_internal.log", home);
+        made_dir = 1;
     }
+
+    // Ensure the parent directory exists; it won't on a fresh box.
+    if (made_dir) {
+        char dir[512];
+        std::snprintf(dir, sizeof(dir), "%s", path);
+        if (char* slash = std::strrchr(dir, '/')) {
+            *slash = '\0';
+            if (dir[0]) HVH_MKDIR(dir);
+        }
+    }
+
     g_fp = std::fopen(path, "a");
     if (!g_fp) {
-        g_fp = std::fopen("/tmp/hvh.log", "a");
+        std::snprintf(path, sizeof(path), "/tmp/hvh.log");
+        g_fp = std::fopen(path, "a");
     }
     if (g_fp) {
         char line[600];
