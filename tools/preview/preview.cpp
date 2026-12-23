@@ -59,6 +59,7 @@ ImGui_ImplVulkanH_Frame      g_frames[MAX_FRAMES]{};
 ImGui_ImplVulkanH_FrameSemaphores g_sems[MAX_FRAMES]{};
 uint32_t                     g_extent_w = 0, g_extent_h = 0;
 bool                         g_imgui_up = false;
+uint32_t                     g_acq_warn = 0;
 
 // ---- per-image render targets --------------------------------------------
 
@@ -126,6 +127,32 @@ bool create_swapchain(uint32_t w, uint32_t h) {
     g_extent_w = w;
     g_extent_h = h;
 
+    // Renderpass must exist before framebuffers reference it (first call: g_rp null).
+    if (!g_rp) {
+        VkAttachmentDescription att{};
+        att.format = fmt.format;
+        att.samples = VK_SAMPLE_COUNT_1_BIT;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        att.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        VkAttachmentReference ref{};
+        ref.attachment = 0;
+        ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        VkSubpassDescription sub{};
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub.colorAttachmentCount = 1;
+        sub.pColorAttachments = &ref;
+        VkRenderPassCreateInfo rpi{};
+        rpi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        rpi.attachmentCount = 1;
+        rpi.pAttachments = &att;
+        rpi.subpassCount = 1;
+        rpi.pSubpasses = &sub;
+        if (vkCreateRenderPass(g_dev, &rpi, nullptr, &g_rp) != VK_SUCCESS)
+            return false;
+    }
+
     for (uint32_t i = 0; i < count; ++i) {
         auto& f = g_frames[i];
         auto& s = g_sems[i];
@@ -175,31 +202,6 @@ bool create_swapchain(uint32_t w, uint32_t h) {
         fbi.layers = 1;
         vkCreateFramebuffer(g_dev, &fbi, nullptr, &f.Framebuffer);
     }
-
-    if (!g_rp) {
-        VkAttachmentDescription att{};
-        att.format = fmt.format;
-        att.samples = VK_SAMPLE_COUNT_1_BIT;
-        att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        att.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        VkAttachmentReference ref{};
-        ref.attachment = 0;
-        ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        VkSubpassDescription sub{};
-        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount = 1;
-        sub.pColorAttachments = &ref;
-        VkRenderPassCreateInfo rpi{};
-        rpi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-        rpi.attachmentCount = 1;
-        rpi.pAttachments = &att;
-        rpi.subpassCount = 1;
-        rpi.pSubpasses = &sub;
-        if (vkCreateRenderPass(g_dev, &rpi, nullptr, &g_rp) != VK_SUCCESS)
-            return false;
-    }
     return true;
 }
 
@@ -236,7 +238,11 @@ void render_frame() {
     VkResult r = vkAcquireNextImageKHR(g_dev, g_sc, ~0ull,
                                        g_sems[0].ImageAcquiredSemaphore,
                                        VK_NULL_HANDLE, &idx);
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return;
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+        if (g_acq_warn++ % 30 == 0)
+            std::fprintf(stderr, "acquire failed: %d\n", (int)r);
+        return;
+    }
     if (idx >= MAX_FRAMES) idx = 0;
 
     auto& f = g_frames[idx];
@@ -286,7 +292,8 @@ void render_frame() {
     sub.pWaitSemaphores = &s.ImageAcquiredSemaphore;
     sub.signalSemaphoreCount = 1;
     sub.pSignalSemaphores = &s.RenderCompleteSemaphore;
-    vkQueueSubmit(g_que, 1, &sub, f.Fence);
+    if (vkQueueSubmit(g_que, 1, &sub, f.Fence) != VK_SUCCESS)
+        std::fprintf(stderr, "vkQueueSubmit failed\n");
 
     VkPresentInfoKHR pi{};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -294,7 +301,9 @@ void render_frame() {
     pi.pWaitSemaphores = &s.RenderCompleteSemaphore;
     pi.swapchainCount = 1;
     pi.pImageIndices = &idx;
-    vkQueuePresentKHR(g_que, &pi);
+    VkResult pr = vkQueuePresentKHR(g_que, &pi);
+    if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR && pr != VK_ERROR_OUT_OF_DATE_KHR)
+        std::fprintf(stderr, "vkQueuePresentKHR failed: %d\n", (int)pr);
 }
 
 } // namespace
@@ -399,6 +408,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
         return 1;
     }
+    if (!SDL_Vulkan_CreateSurface(win, g_inst, nullptr, &g_surf)) {
+        std::fprintf(stderr, "SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
+        return 1;
+    }
 
     int w = 0, h = 0;
     SDL_GetWindowSize(win, &w, &h);
@@ -413,9 +426,9 @@ int main(int argc, char** argv) {
     while (running) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_QUIT) running = false;
             ImGui_ImplSDL3_ProcessEvent(&ev);
             hvh::menu::poll_event(ev);
-            if (ev.type == SDL_EVENT_QUIT) running = false;
         }
         if (!running) break;
 
