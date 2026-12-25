@@ -1,21 +1,21 @@
-// CMakeLists.txt — builds the INTERNAL shared library (libhvh.so).
-//
-// The Rust external is a separate Cargo workspace (Cargo.toml at this dir's
-// root); do not mix the two. Build the external with `cargo build --release`
-// from the repo root, and the internal with the commands below.
-//
-//   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-//   cmake --build build --parallel
-//
-// Output: build/libhvh.so  +  build/hvh-inject
-//
-// Layout (recursive glob):
-//   internal/src/core/*.cpp     logger, offsets, bridge, config, settings
-//   internal/src/features/*.cpp ragebot, antiaim, resolver, exploits, esp,
-//                               triggerbot, rcs, movement, no_flash
-//   internal/src/menu/*.cpp     menu.cpp + style.cpp
-//   third_party/               vendored imgui (+ SDL3 backend), funchook,
-//                              distorm, and any other .c/.cpp sources
+# CMakeLists.txt — builds the INTERNAL shared library (libhvh.so).
+#
+# The Rust external is a separate Cargo workspace (Cargo.toml at this dir's
+# root); do not mix the two. Build the external with `cargo build --release`
+# from the repo root, and the internal with the commands below.
+#
+#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+#   cmake --build build --parallel
+#
+# Output: build/libhvh.so  +  build/hvh-inject
+#
+# Layout (recursive glob):
+#   internal/src/core/*.cpp     logger, offsets, bridge, config, settings
+#   internal/src/features/*.cpp ragebot, antiaim, resolver, exploits, esp,
+#                               triggerbot, rcs, movement, no_flash
+#   internal/src/menu/*.cpp     menu.cpp + style.cpp
+#   third_party/               vendored imgui (+ SDL3 backend), funchook,
+#                              distorm, and any other .c/.cpp sources
 
 cmake_minimum_required(VERSION 3.24)
 project(hvh CXX C)
