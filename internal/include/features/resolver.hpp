@@ -28,6 +28,12 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s);
 // Returns real_yaw when the resolver is off (no lockout).
 f32 committed(const EnemyEntry& e, const Settings& s);
 
+// Yaw from `self` to where `e` will be `ticks` (0.016s each) from now,
+// projected through the enemy's own velocity. Used to lead a moving
+// target so a shot that lands 1-2 server ticks late still hits where
+// the enemy is, not where it was.
+f32 lead_yaw_from(const Vec3& self, const EnemyEntry& e, f32 ticks);
+
 // The last per-enemy resolved pose this tick: the yaw the resolver
 // committed for entry `idx` (same contract as `committed`, but the
 // resolver's per-tick decision rather than a fresh re-computation).

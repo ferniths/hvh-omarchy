@@ -82,13 +82,18 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
         f32 d = std::fabs(norm_yaw(target_yaw - my_yaw));
         if (d > cfg.fov) continue;
 
-        // Pitch sanity: skip targets the crosshair pitch is far off
-        // (prevents firing at feet of a far target or head of a close
-        // one when the cone allows but the vertical is wrong).
+        // Pitch sanity: skip targets whose vertical is far off. The gate is
+        // distance-aware: a close target can legitimately sit far above or
+        // below our eye (headshot vs. feet) so we allow more pitch delta
+        // the nearer it is; a far target needs to be roughly level or the
+        // cone is already doing its job. Allowed pitch delta grows from
+        // 25° at >128u down to ~6° at point-blank, keeping the cone tight
+        // where it matters (mid-range flicks) and honest up close.
         const f32 target_pitch = std::atan2f(aim.z - me.z,
                                               std::hypotf(aim.x - me.x, aim.y - me.y)) * RAD2DEG;
         const f32 pd = std::fabs(norm_yaw(target_pitch - my_pitch));
-        if (pd > 25.0f) continue; // ponytail: hard 25° pitch gate; tune if the cone is too tight
+        const f32 pitch_gate = 25.0f - 19.0f * std::min(1.0f, dist / 128.0f);
+        if (pd > pitch_gate) continue;
 
         // Distance beats angle as the primary sort key: closer first.
         // The angle only matters for tie-breaks inside the cone.
@@ -119,21 +124,36 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     }
 
     // Silent-aim angles: the wire viewangles the server should carry.
-    const f32 yaw   = std::atan2f(best_aim.y - me.y, best_aim.x - me.x) * RAD2DEG;
-    const f32 dist_xy = std::hypotf(best_aim.x - me.x, best_aim.y - me.y);
-    const f32 pitch = std::atan2f(best_aim.z - me.z, dist_xy) * RAD2DEG;
+    //
+    // Two corrections apply on top of the raw me->enemy aim:
+    //   1. Lead: the enemy's own velocity projects its origin forward by
+    //      ~2 ticks (one server tick + one client interp), so a shot that
+    //      arrives late still resolves against where the enemy *is* not
+    //      where it *was*. This is the dominant win for moving targets.
+    //   2. Resolver facing blend: when the enemy's committed facing
+    //      deviates sharply from the body direction, offset the aim toward
+    //      the facing so a shot that resolves against the enemy's *turn*
+    //      still credits the body part that was toward us.
+    const EnemyEntry& be = b.enemies[best_idx];
+    const Vec3  lead_self{ me.x + be.vel[0] * 0.016f * 2.0f,
+                            me.y + be.vel[1] * 0.016f * 2.0f,
+                            me.z };
+    const f32 lead_x = be.pos[0] + be.vel[0] * 0.016f * 2.0f;
+    const f32 lead_y = be.pos[1] + be.vel[1] * 0.016f * 2.0f;
+    const f32 body_yaw   = std::atan2f(lead_y - lead_self.y, lead_x - lead_self.x) * RAD2DEG;
+    const f32 lead_xy    = std::hypotf(lead_x - lead_self.x, lead_y - lead_self.y);
+    const f32 body_pitch = std::atan2f(be.pos[2] + (cfg.hitbox < 6 ? HITBOX_HEIGHTS[cfg.hitbox] : HITBOX_HEIGHTS[2]) - me.z,
+                                       lead_xy) * RAD2DEG;
 
-    // If the resolver has a committed yaw for this enemy, blend toward it
-    // so the aim matches the resolved pose (the ragebot aims at where the
-    // enemy actually is on the server, not where the local eye thinks).
     if (cfg.use_resolver) {
-        const EnemyEntry& e = b.enemies[best_idx];
-        const f32 locked = features::resolver::committed(e, s);
-        cmd.silent_aim[1] = norm_yaw(locked + (yaw - e.real_yaw) * 0.5f);
+        const f32 locked = features::resolver::committed(be, s);
+        const f32 facing_dev = std::fabs(norm_yaw(locked - body_yaw));
+        const f32 frac = std::min(1.0f, facing_dev / 90.0f);
+        cmd.silent_aim[1] = norm_yaw(body_yaw + angle_diff(locked, body_yaw) * frac);
     } else {
-        cmd.silent_aim[1] = yaw;
+        cmd.silent_aim[1] = body_yaw;
     }
-    cmd.silent_aim[0] = pitch;
+    cmd.silent_aim[0] = body_pitch;
     cmd.silent_aim[2] = 0.0f;
     cmd.silent_aim_fired = 1.0f;
 

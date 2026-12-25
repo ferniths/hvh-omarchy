@@ -59,6 +59,21 @@ f32 committed(const EnemyEntry& e, const Settings& s) {
     return e.resolver_locked ? e.resolved_yaw : e.real_yaw;
 }
 
+// Velocity-corrected yaw: where the enemy's origin will be `t` ticks
+// from now, projected from our own position. Used by the resolver and
+// the ragebot so a shot that arrives late (network tick latency) still
+// resolves against where the target *is*, not where it was. `t` is the
+// estimated ticks between the usercmd we're building and the shot
+// landing on the server; 2 is a reasonable default for CS2's 64-tick
+// server + client interp.
+f32 lead_yaw_from(const Vec3& self, const EnemyEntry& e, f32 ticks) {
+    const f32 sx = self.x + e.vel[0] * 0.016f * ticks;
+    const f32 sy = self.y + e.vel[1] * 0.016f * ticks;
+    const f32 tx = e.pos[0] + e.vel[0] * 0.016f * ticks;
+    const f32 ty = e.pos[1] + e.vel[1] * 0.016f * ticks;
+    return std::atan2f(ty - sy, tx - sx) * RAD2DEG;
+}
+
 f32 resolved_yaw_for(const EnemyEntry& e) {
     // The committed yaw written into the snapshot this tick; real_yaw when
     // the entry was never resolved (resolver off or a dead slot).
@@ -92,8 +107,12 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
         {
             const i32 since = tickbase - g_committed_tick[slot];
             if (flipped || since > (i32)s.resolver.brute) {
-                // A flip (or the window expiring) re-commits now.
-                g_committed_yaw[slot]    = e.real_yaw;
+                // A flip (or the window expiring) re-commits now. Lead the
+                // enemy by ~2 ticks through its own velocity so the held
+                // yaw is where it *will be* when the shot resolves, not
+                // where it was at the flip.
+                const Vec3 me{ b.local_pos[0], b.local_pos[1], b.local_pos[2] };
+                g_committed_yaw[slot]    = lead_yaw_from(me, e, 2.0f);
                 g_committed_tick[slot]   = tickbase;
             }
             e.resolved_yaw    = g_committed_yaw[slot];
@@ -124,7 +143,8 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
             // commit now; otherwise we keep the previous value so the
             // shot resolves against the pose that was aimed at.
             if (!e.resolver_locked || flipped) {
-                g_committed_yaw[slot]  = e.real_yaw;
+                const Vec3 me{ b.local_pos[0], b.local_pos[1], b.local_pos[2] };
+                g_committed_yaw[slot]  = lead_yaw_from(me, e, 2.0f);
                 g_committed_tick[slot] = tickbase;
             }
             e.resolved_yaw    = g_committed_yaw[slot];
