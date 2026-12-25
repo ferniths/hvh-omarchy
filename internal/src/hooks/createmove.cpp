@@ -22,6 +22,7 @@
 #include "features/resolver.hpp"
 #include "features/exploits.hpp"
 #include "features/trigger.hpp"
+#include "features/spread.hpp"
 #include "schema.hpp"
 
 namespace hvh {
@@ -80,6 +81,10 @@ void createmove_shim(void* self, void* cmd) {
     features::antiaim::run(g_ref, b, settings());
     features::exploits::run(g_ref, b, settings());
     features::trigger::run(g_ref, b, settings());
+    // Nospread: run after the pipeline so the spread correction sees the
+    // final wire angles + tickbase. Internally gated on s.ragebot.nospread
+    // || s.triggerbot.nospread, so a no-op when either is off.
+    features::spread::correct_spread(g_ref);
 
     // The pipeline is done; record whether we're on the modern proto
     // write path or the degraded offset-only path. Logged once per session
