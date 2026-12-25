@@ -35,6 +35,7 @@
 // install the hooks). The injector just gets the .so into the address
 // space; everything after is the library's own business.
 
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <signal.h>
