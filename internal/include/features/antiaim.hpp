@@ -21,6 +21,10 @@
 //   5 = on-shot — real angle only when a shot was committed, else zero
 //
 // Pitch modes (s.antiaim.pitch_mode): 0=down, 1=up, 2=zero, 3=shot.
+//   0 down  — wire pitch = real pitch - jitter_range (fake low)
+//   1 up    — wire pitch = real pitch + jitter_range
+//   2 zero  — wire pitch = 0.0f
+//   3 shot  — wire pitch = real pitch on the shot tick, else down
 
 #pragma once
 #include "bridge.hpp"

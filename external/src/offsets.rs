@@ -16,27 +16,24 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OffsetsTable {
-    pub version: u32,
-    // module bases (relative to their own lib base unless noted)
-    pub libclient: u32,
-    pub libschemasystem: u32,
-    // logical entity / field offsets
-    pub player_controller: u32, // base class of CCSPlayerController
-    pub player_pawn: u32, // base of CBasePlayerPawn
-    pub local_player_controller: u32, // global pointer
-    pub entity_list: u32, // CGameEntitySystem2 global
-    pub team_num: u32, // CBaseEntity::m_iTeamNum (inside team object)
-    pub life_state: u32, // m_lifeState
-    pub health: u32, // m_iHealth
-    pub armor: u32, // m_ArmorValue
-    pub origin: u32, // m_origin (via CGameSceneNode)
-    pub scene_node: u32, // m_SceneNode
-    pub yaw: u32, // C_BasePlayer::m_angAngle (yaw) / pawn controller
-    pub weapon: u32, // m_hMyWeapon
-    pub bone_count: u32,
-    pub anim_state: u32,
-    // schema
-    pub schema_class_names: u32,
+    #[serde(default)] pub version: u32,
+    #[serde(default)] pub libclient: u32,
+    #[serde(default)] pub libschemasystem: u32,
+    #[serde(default)] pub player_controller: u32,
+    #[serde(default)] pub player_pawn: u32,
+    #[serde(default)] pub local_player_controller: u32,
+    #[serde(default)] pub entity_list: u32,
+    #[serde(default)] pub team_num: u32,
+    #[serde(default)] pub life_state: u32,
+    #[serde(default)] pub health: u32,
+    #[serde(default)] pub armor: u32,
+    #[serde(default)] pub origin: u32,
+    #[serde(default)] pub scene_node: u32,
+    #[serde(default)] pub yaw: u32,
+    #[serde(default)] pub weapon: u32,
+    #[serde(default)] pub bone_count: u32,
+    #[serde(default)] pub anim_state: u32,
+    #[serde(default)] pub schema_class_names: u32,
 }
 
 impl Default for OffsetsTable {

@@ -97,13 +97,37 @@ pub fn read_players(p: &Process, off: &OffsetsTable) -> Players {
         if team != 2 && team != 3 {
             continue;
         }
+        let pawn = p.read::<u32>(ctl as usize + off.player_pawn as usize);
+        // Position: prefer the table's own `origin` (pawn-relative, per the
+        // JSON contract); fall back to the CGameSceneNode world matrix
+        // (abs origin at +0x0C/0x10/0x14 of the scene node).
+        let pos = if off.origin != 0 && pawn != 0 {
+            [
+                p.read::<f32>(pawn as usize + off.origin as usize),
+                p.read::<f32>(pawn as usize + off.origin as usize + 4),
+                p.read::<f32>(pawn as usize + off.origin as usize + 8),
+            ]
+        } else if off.scene_node != 0 && pawn != 0 {
+            let sn = p.read::<u32>(pawn as usize + off.scene_node as usize);
+            [
+                p.read::<f32>(sn as usize + 0x0C),
+                p.read::<f32>(sn as usize + 0x10),
+                p.read::<f32>(sn as usize + 0x14),
+            ]
+        } else {
+            [0.0; 3]
+        };
         let e = Enemy {
             slot,
             controller: ctl,
             team,
+            pawn,
             health: p.read::<u32>(ctl as usize + off.health as usize),
             armor: p.read::<u32>(ctl as usize + off.armor as usize),
             alive: 1,
+            pos,
+            yaw: p.read::<f32>(pawn as usize + off.yaw as usize),
+            weapon: p.read::<u32>(pawn as usize + off.weapon as usize),
             ..Default::default()
         };
         out.enemies.push(e);

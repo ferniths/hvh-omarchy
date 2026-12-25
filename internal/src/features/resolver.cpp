@@ -59,19 +59,18 @@ f32 committed(const EnemyEntry& e, const Settings& s) {
     return e.resolver_locked ? e.resolved_yaw : e.real_yaw;
 }
 
-// Velocity-corrected yaw: where the enemy's origin will be `t` ticks
-// from now, projected from our own position. Used by the resolver and
+// Velocity-corrected yaw: where the enemy's origin will be `ticks` from
+// now, projected from our own (static) position. Used by the resolver and
 // the ragebot so a shot that arrives late (network tick latency) still
-// resolves against where the target *is*, not where it was. `t` is the
-// estimated ticks between the usercmd we're building and the shot
+// resolves against where the target *is*, not where it was. `ticks` is
+// the estimated delay between the usercmd we're building and the shot
 // landing on the server; 2 is a reasonable default for CS2's 64-tick
 // server + client interp.
 f32 lead_yaw_from(const Vec3& self, const EnemyEntry& e, f32 ticks) {
-    const f32 sx = self.x + e.vel[0] * 0.016f * ticks;
-    const f32 sy = self.y + e.vel[1] * 0.016f * ticks;
-    const f32 tx = e.pos[0] + e.vel[0] * 0.016f * ticks;
-    const f32 ty = e.pos[1] + e.vel[1] * 0.016f * ticks;
-    return std::atan2f(ty - sy, tx - sx) * RAD2DEG;
+    const f32 k = 0.016f * ticks;
+    const f32 tx = e.pos[0] + e.vel[0] * k;
+    const f32 ty = e.pos[1] + e.vel[1] * k;
+    return std::atan2f(ty - self.y, tx - self.x) * RAD2DEG;
 }
 
 f32 resolved_yaw_for(const EnemyEntry& e) {

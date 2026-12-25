@@ -42,8 +42,8 @@ bool world_to_screen(const BridgeSnapshot& b, const Vec3& p, f32& sx, f32& sy) {
     // Rotate the target into the camera's local frame.
     const f32 lx  =  dx * c_y + dy * s_y;
     const f32 ly0 = -dx * s_y + dy * c_y;
-    const f32 depth = dz * c_p - ly0 * s_p; // depth after the pitch
-    const f32 ly2  =  dz * s_p + ly0 * c_p;
+    const f32 depth = ly0 * c_p - dz * s_p; // depth after the pitch
+    const f32 ly2  =  ly0 * s_p + dz * c_p;
 
     if (depth < 1.0f) return false; // behind the camera
 

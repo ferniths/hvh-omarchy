@@ -84,22 +84,69 @@ inline UserCmdRef build_usercmd_ref(void* cmd) {
 // Uses the protobuf m_ViewAngles slot when present (the modern CS2
 // layout), else the plain float3 slot.
 inline void apply_silent_aim(void* cmd, const UserCmdRef& ref) {
+    apply_wire_angles_values(cmd, ref, ref.silent_aim);
+}
+
+// Generic wire-angle writeback. The caller picks which triple owns the
+// tick: silent-aim on the shot tick, the anti-aim fake everywhere else.
+inline void apply_wire_angles_values(void* cmd, const UserCmdRef& ref, const f32 a[3]) {
     namespace u = hvh::offsets::usercmd;
     auto* p = reinterpret_cast<u8*>(cmd);
     if (auto* pb = ref.proto ? ref.proto->mutable_base() : nullptr;
         pb && pb->mutable_viewangles()) {
         auto* va = pb->mutable_viewangles();
-        va->m_x = ref.silent_aim[0];
-        va->m_y = ref.silent_aim[1];
-        va->m_z = ref.silent_aim[2];
+        va->m_x = a[0];
+        va->m_y = a[1];
+        va->m_z = a[2];
         va->m_has_bits.set(0b111); // x|y|z set
         return;
     }
     if (u::viewangles) {
-        *reinterpret_cast<f32*>(p + u::viewangles)       = ref.silent_aim[0];
-        *reinterpret_cast<f32*>(p + u::viewangles + 4)   = ref.silent_aim[1];
-        *reinterpret_cast<f32*>(p + u::viewangles + 8)   = ref.silent_aim[2];
+        *reinterpret_cast<f32*>(p + u::viewangles)      = a[0];
+        *reinterpret_cast<f32*>(p + u::viewangles + 4)  = a[1];
+        *reinterpret_cast<f32*>(p + u::viewangles + 8)  = a[2];
     }
+}
+
+// Write the wire angles the feature wrote into ref.viewangles (anti-aim
+// fake yaw + pitch modes) back to the real usercmd. Silent-aim owns the
+// shot tick; this covers every other tick where the wire was faked.
+inline void apply_wire_angles(void* cmd, const UserCmdRef& ref) {
+    apply_wire_angles_values(cmd, ref, ref.viewangles);
+}
+
+// Commit the buttons the ragebot/trigger set (attack, use, ...) to the
+// real usercmd. No-op when the proto is absent and the offset slot is
+// unresolved.
+inline void apply_buttons(void* cmd, const UserCmdRef& ref) {
+    if (auto* pb = ref.proto ? ref.proto->mutable_base() : nullptr; pb) {
+        if (auto* st = pb->mutable_buttons_pb()) {
+            st->m_buttonstate1 = ref.buttons;
+            st->m_buttonstate2 = 0;
+            st->m_buttonstate3 = 0;
+            st->m_has_bits.set(0b111);
+        }
+    } else if (hvh::offsets::usercmd::buttons) {
+        auto* p = reinterpret_cast<u8*>(cmd);
+        *reinterpret_cast<u32*>(p + hvh::offsets::usercmd::buttons) = ref.buttons;
+    }
+}
+
+// Commit the exploits' tickbase claim. Proto surface: the shot-tick
+// stamp is input_history[0].player_tick_count (the backtrack recipe in
+// apply_backtrack covers the full shot-tick case; a plain claim is a
+// legacy-offset write).
+inline void apply_tickbase(void* cmd, const UserCmdRef& ref) {
+    if (hvh::offsets::usercmd::tickbase) {
+        auto* p = reinterpret_cast<u8*>(cmd);
+        *reinterpret_cast<i32*>(p + hvh::offsets::usercmd::tickbase) = ref.tickbase;
+    }
+    // ponytail: the modern wire carries the tick claim through
+    // input_history[0].player_tick_count, written by apply_backtrack on
+    // shot ticks. A per-tick claim on non-shot ticks has no dedicated
+    // proto slot; the legacy offset slot is the surface. Upgrade path:
+    // extend apply_backtrack to run on the claim tick when input_history
+    // is present.
 }
 
 // Force m_flSpread + m_flRecoilIndex to zero (no-spread).

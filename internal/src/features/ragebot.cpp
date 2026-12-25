@@ -89,8 +89,8 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
         // cone is already doing its job. Allowed pitch delta grows from
         // 25° at >128u down to ~6° at point-blank, keeping the cone tight
         // where it matters (mid-range flicks) and honest up close.
-        const f32 target_pitch = std::atan2f(aim.z - me.z,
-                                              std::hypotf(aim.x - me.x, aim.y - me.y)) * RAD2DEG;
+        const f32 target_pitch = -std::atan2f(aim.z - me.z,
+                                             std::hypotf(aim.x - me.x, aim.y - me.y)) * RAD2DEG;
         const f32 pd = std::fabs(norm_yaw(target_pitch - my_pitch));
         const f32 pitch_gate = 25.0f - 19.0f * std::min(1.0f, dist / 128.0f);
         if (pd > pitch_gate) continue;
@@ -135,14 +135,12 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     //      the facing so a shot that resolves against the enemy's *turn*
     //      still credits the body part that was toward us.
     const EnemyEntry& be = b.enemies[best_idx];
-    const Vec3  lead_self{ me.x + be.vel[0] * 0.016f * 2.0f,
-                            me.y + be.vel[1] * 0.016f * 2.0f,
-                            me.z };
-    const f32 lead_x = be.pos[0] + be.vel[0] * 0.016f * 2.0f;
-    const f32 lead_y = be.pos[1] + be.vel[1] * 0.016f * 2.0f;
-    const f32 body_yaw   = std::atan2f(lead_y - lead_self.y, lead_x - lead_self.x) * RAD2DEG;
-    const f32 lead_xy    = std::hypotf(lead_x - lead_self.x, lead_y - lead_self.y);
-    const f32 body_pitch = std::atan2f(be.pos[2] + (cfg.hitbox < 6 ? HITBOX_HEIGHTS[cfg.hitbox] : HITBOX_HEIGHTS[2]) - me.z,
+    const f32 k = 0.016f * 2.0f; // ~2 ticks: server tick + client interp
+    const f32 lead_x = be.pos[0] + be.vel[0] * k;
+    const f32 lead_y = be.pos[1] + be.vel[1] * k;
+    const f32 body_yaw   = std::atan2f(lead_y - me.y, lead_x - me.x) * RAD2DEG;
+    const f32 lead_xy    = std::hypotf(lead_x - me.x, lead_y - me.y);
+    const f32 body_pitch = -std::atan2f(be.pos[2] + (cfg.hitbox < 6 ? HITBOX_HEIGHTS[cfg.hitbox] : HITBOX_HEIGHTS[2]) - me.z,
                                        lead_xy) * RAD2DEG;
 
     if (cfg.use_resolver) {

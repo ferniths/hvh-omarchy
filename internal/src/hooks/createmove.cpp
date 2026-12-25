@@ -101,9 +101,19 @@ void createmove_shim(void* self, void* cmd) {
         }
     }
 
+    // Features write into cmd.* scratch; the apply_* helpers writeback to
+    // the real usercmd (proto first, offset fallback).
     if (g_ref.silent_aim_fired) {
         apply_silent_aim(cmd, g_ref);
     }
+    // Anti-aim wrote a fake wire yaw into cmd.viewangles: commit it unless
+    // a silent-aim shot this tick just overwrote it.
+    if (g_ref.viewangles[1] != g_ref.silent_aim[1] && g_ref.silent_aim_fired == 0.0f) {
+        apply_wire_angles(cmd, g_ref);
+    }
+    // Buttons (trigger/ragebot attack) + tickbase (exploits claim).
+    apply_buttons(cmd, g_ref);
+    apply_tickbase(cmd, g_ref);
 
     // Forward to the original consumer through the funchook trampoline.
     createmove_trampoline_call(self, cmd);

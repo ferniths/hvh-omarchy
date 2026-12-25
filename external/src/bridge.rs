@@ -140,12 +140,18 @@ pub fn build_frame(players: &crate::player::Players, prev: &HvHvBridge) -> HvHvB
 
     b.team_count = 2; // T + CT
 
-    // Carry resolved_yaw / resolver state forward from the previous frame —
-    // the resolver runs on the C++ side and its results persist tick-to-
-    // tick; we don't want to zero them every publish.
+    // Carry the resolver-owned scratch fields forward from the previous
+    // frame when the same slot is still live — real_yaw / anim_parity /
+    // anim_start_time / resolved_yaw are the resolver's inputs and
+    // outputs; zeroing them every frame makes the flip-detection state
+    // (parity) and the settling window (anim_start_time) degenerate.
+    // New slots (i not in the previous frame) stay zeroed via the
+    // fresh-bridge init.
     for i in 0..MAX_ENEMIES {
         if i < players.enemies.len() {
             let e = &players.enemies[i];
+            let prev = &prev.enemies[i];
+            let prev_same = prev.slot == e.slot;
             b.enemies[i] = shared::EnemyEntry {
                 slot: e.slot,
                 controller: e.controller as u64,
@@ -160,14 +166,14 @@ pub fn build_frame(players: &crate::player::Players, prev: &HvHvBridge) -> HvHvB
                 vel: e.vel,
                 yaw: e.yaw,
                 pitch: e.pitch,
-                real_yaw: 0.0,
-                anim_parity: 0,
-                anim_start_time: 0.0,
+                real_yaw: if prev_same { prev.real_yaw } else { 0.0 },
+                anim_parity: if prev_same { prev.anim_parity } else { 0 },
+                anim_start_time: if prev_same { prev.anim_start_time } else { 0.0 },
                 weapon: e.weapon,
                 visible: e.visible,
-                resolved_yaw: 0.0,
-                resolver_mode: 0,
-                resolver_locked: 0,
+                resolved_yaw: if prev_same { prev.resolved_yaw } else { 0.0 },
+                resolver_mode: if prev_same { prev.resolver_mode } else { 0 },
+                resolver_locked: if prev_same { prev.resolver_locked } else { 0 },
                 pad: 0,
             };
         }

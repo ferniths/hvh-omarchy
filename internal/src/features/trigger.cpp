@@ -7,10 +7,14 @@
 // the ragebot. When the trigger is on and the ragebot is off, the trigger
 // points the wire viewangles toward the hit point so the shot lands.
 //
-// The fire decision is random (probability%) so the trigger does not
-// fire on every tick the crosshair sits on a target; the delay adds a
-// minimum number of ticks the crosshair must stay on a target before the
-// first fire is allowed.
+// The fire decision is random (probability% via
+// std::uniform_int_distribution over [0,99]) so the trigger does not
+// fire on every tick the crosshair sits on a target. A per-slot
+// last-fire tick index (g_last_fire_tick, sized BRIDGE_MAX_ENEMIES)
+// enforces a minimum `delay` ticks between fires at the *same* target;
+// the crosshair on-target counter still handles the "first fire" gate.
+// When nospread is set the wire roll is zeroed before the shot so the
+// engine's inaccuracy cone collapses around the aim point.
 
 #include "features/trigger.hpp"
 #include "features/resolver.hpp"
@@ -34,6 +38,11 @@ std::mt19937 g_rng{ (u32)std::random_device{}() };
 // Per-slot tick the crosshair has been on that enemy, for the delay.
 int g_on_target_ticks[BRIDGE_MAX_ENEMIES] = {};
 
+// Per-slot last-fire tick index, for the delay: after firing at a target,
+// don't fire at the *same* slot again for `delay` ticks. Reset to 0 when
+// the trigger is off so a re-enable starts fresh.
+i32 g_last_fire_tick[BRIDGE_MAX_ENEMIES] = {};
+
 } // namespace
 
 void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
@@ -43,6 +52,7 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
         // re-enable starts the delay fresh.
         if (!tb.enabled) {
             for (auto& t : g_on_target_ticks) t = 0;
+            for (auto& t : g_last_fire_tick) t = 0;
         }
         return;
     }
@@ -73,7 +83,7 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
         f32 dyaw = std::fabs(norm_yaw(target_yaw - my_yaw));
         if (dyaw > tb.crosshair_radius) continue;
 
-        const f32 target_pitch = std::atan2f(enemy.z - me.z,
+        const f32 target_pitch = -std::atan2f(enemy.z - me.z,
                                              std::hypotf(enemy.x - me.x, enemy.y - me.y)) * RAD2DEG;
         const f32 dpitch = std::fabs(norm_yaw(target_pitch - my_pitch));
         if (dpitch > tb.crosshair_radius) continue;
@@ -97,21 +107,33 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     // least tb.delay ticks before the first fire is allowed.
     if (g_on_target_ticks[slot] <= (int)tb.delay) return;
 
-    // Probability gate.
-    const u32 roll = g_rng() % 100;
-    if (roll >= tb.probability) return;
+    // Per-slot last-fire gate: after firing at this slot, don't fire at
+    // it again for tb.delay ticks. (The on-target counter resets every
+    // tick the crosshair isn't on the target, so a target that leaves
+    // the cone and re-enters also re-arms naturally; this gate is for
+    // the "still in the cone, just don't spam" case.)
+    if (g_last_fire_tick[slot] != 0 &&
+        (i32)b.tick - g_last_fire_tick[slot] <= (i32)tb.delay) {
+        return;
+    }
+
+    // Probability gate: fire with tb.probability% chance this tick.
+    std::uniform_int_distribution<int> prob_dist(0, 99);
+    const int roll = prob_dist(g_rng);
+    if (roll >= (int)tb.probability) return;
 
     // Fire.
     if (logger::log_throttle("trigger_fired", 5000)) {
         LOG("trigger: fired at slot=%d dist=%.1f", slot, best_dist);
     }
+    g_last_fire_tick[slot] = (i32)b.tick;
     cmd.buttons |= BTN_ATTACK;
     if (tb.nospread) {
         // Point the wire viewangles at the target so the nospread
         // correction has a clean aim to work from.
         const EnemyEntry& e = b.enemies[slot];
         const f32 yaw = std::atan2f(e.pos[1] - me.y, e.pos[0] - me.x) * RAD2DEG;
-        const f32 pitch = std::atan2f(e.pos[2] - me.z,
+        const f32 pitch = -std::atan2f(e.pos[2] - me.z,
                                       std::hypotf(e.pos[0] - me.x, e.pos[1] - me.y)) * RAD2DEG;
         cmd.silent_aim[0] = pitch;
         cmd.silent_aim[1] = norm_yaw(yaw);

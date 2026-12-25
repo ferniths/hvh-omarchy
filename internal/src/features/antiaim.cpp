@@ -8,10 +8,10 @@
 //
 // The mode is picked from s.antiaim.mode. The pitch mode (s.antiaim.pitch_mode)
 // sets the wire pitch independently of the yaw fake:
-//   0 down  — pitch = -88 (max down), the standard anti-resolver floor
-//   1 up    — pitch = +88
+//   0 down  — pitch = real pitch - jitter_range (fake low)
+//   1 up    — pitch = real pitch + jitter_range
 //   2 zero  — pitch = 0
-//   3 shot  — pitch tracks the shot (the ragebot's silent_aim pitch)
+//   3 shot  — pitch = real pitch on the shot tick, down otherwise
 //
 // on-shot: when s.antiaim.on_shot is set and the ragebot fired this tick
 // (ref.silent_aim_fired != 0), the wire angle for this tick is the REAL
@@ -38,12 +38,13 @@
 //     to the view angles. The correction keeps the player moving where
 //     they actually want to go even while the wire yaw is faked.
 //
-//   backstab_avoid — when enabled, the fake yaw targets the *nearest
-//     enemy* within 350u (via the bridge's enemy entries) instead of
-//     face-away. The server resolver sees a "you're facing the enemy"
-//     pose, so the enemy's resolver has to commit to your pose to
-//     land a hit; the backstab damage table is the incentive. This is
-//     the velocity knife-avoidance technique.
+//   backstab_avoid — when enabled, a *knife* enemy within 350u gets the
+//     fake yaw aimed at it when it sits behind our back (>120° from our
+//     view yaw), so the server resolves a backstab on us. The server
+//     resolver sees a "you're facing the enemy" pose, so the enemy's
+//     resolver has to commit to your pose to land a hit; the backstab
+//     damage table is the incentive. This is the velocity
+//     knife-avoidance technique.
 //
 //   backstab_avoid is gated on s.antiaim.backstab_avoid (on by default)
 //   and only kicks in when an enemy is actually within the 350u radius.
@@ -80,13 +81,13 @@ f32 jitter_yaw(const Settings& s) {
     return d(g_rng);
 }
 
-f32 pitch_for_mode(u32 mode, f32 shot_pitch) {
+f32 pitch_for_mode(u32 mode, f32 real_pitch, bool on_shot, f32 jitter_range) {
     switch (mode) {
-    case 0:  return -88.0f;
-    case 1:  return  88.0f;
-    case 3:  return  shot_pitch;
-    case 2:
-    default: return   0.0f;
+    case 0:  return real_pitch - jitter_range; // down: fake low relative to the real view
+    case 1:  return real_pitch + jitter_range;  // up: fake high
+    case 2:  return 0.0f;                       // zero: flat wire pitch
+    case 3:
+    default: return on_shot ? real_pitch : (real_pitch - jitter_range); // shot: real on the shot tick, down otherwise
     }
 }
 
@@ -104,16 +105,29 @@ void reproject_movement(f32 d_deg, f32 fx, f32 fy, f32& nfx, f32& nfy) {
     nfy = fx * s + fy * c;
 }
 
-// The nearest enemy within `radius` of the local player's origin. Returns
-// false when no enemy qualifies. The backstab-avoidance aims the fake
-// yaw at this enemy so the server sees a "facing the threat" pose.
-bool nearest_enemy_in(const BridgeSnapshot& b, f32 radius,
-                      const Vec3& me, EnemyEntry* out) {
+// The nearest enemy with a knife-class weapon within `radius` of the
+// local player's origin. The local team id is recovered from the
+// snapshot: the walk that fills the bridge carries the local pawn as its
+// own entry (same team), so matching `b.local_pawn` recovers it.
+// Returns false when no knife enemy qualifies (no local-team entry is
+// not fatal: teammates can't knife-stab us, so the team gate is a
+// best-effort exclusion, not a requirement).
+bool nearest_knife_enemy_in(const BridgeSnapshot& b, f32 radius,
+                            const Vec3& me, EnemyEntry* out) {
+    u32 my_team = 0;
+    for (u32 i = 0; i < b.enemy_count && i < BRIDGE_MAX_ENEMIES; ++i) {
+        if (b.enemies[i].pawn == b.local_pawn && b.enemies[i].pawn != 0) {
+            my_team = b.enemies[i].team;
+            break;
+        }
+    }
     f32 best = radius * radius;
     bool found = false;
     for (u32 i = 0; i < b.enemy_count && i < BRIDGE_MAX_ENEMIES; ++i) {
         const EnemyEntry& e = b.enemies[i];
         if (!e.alive || e.pawn == 0) continue;
+        if (my_team != 0 && e.team == my_team) continue;
+        if (e.weapon != 32) continue; // knife class slot in the weapon handle
         const Vec3 p{ e.pos[0], e.pos[1], e.pos[2] };
         const f32 dx = p.x - me.x, dy = p.y - me.y, dz = p.z - me.z;
         const f32 d2 = dx*dx + dy*dy + dz*dz;
@@ -144,9 +158,9 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
 
     // The "real" yaw this tick: the silent-aim if the ragebot fired, else
     // the local wire viewangles. This is what on-shot reverts to.
-    const f32 real_yaw   = (cmd.silent_aim_fired != 0.0f) ? cmd.silent_aim[1] : cmd.viewangles[1];
-    const f32 shot_pitch = (cmd.silent_aim_fired != 0.0f) ? cmd.silent_aim[0] : cmd.viewangles[0];
-    const bool on_shot  = aa.on_shot && cmd.silent_aim_fired != 0.0f;
+    const f32 real_yaw   = (cmd.silent_aim_fired > 0.5f) ? cmd.silent_aim[1] : cmd.viewangles[1];
+    const f32 real_pitch = (cmd.silent_aim_fired > 0.5f) ? cmd.silent_aim[0] : cmd.viewangles[0];
+    const bool on_shot   = aa.on_shot && cmd.silent_aim_fired > 0.5f;
 
     // Movement intent captured *before* the fake yaw lands, so the
     // correction can re-project it into the rotated frame.
@@ -154,56 +168,81 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     const f32 move_side = cmd.sidemove;
     const Vec3 me{ b.local_pos[0], b.local_pos[1], b.local_pos[2] };
 
-    // The on-shot tick gets the real angle; every other tick gets a fake.
-    if (on_shot) {
-        cmd.viewangles[0] = pitch_for_mode(aa.pitch_mode, shot_pitch);
-        cmd.viewangles[1] = real_yaw;
-        g_last_real_yaw = real_yaw;
-        g_last_fake_yaw = real_yaw;
-        // correct_movement still applies on the on-shot tick: the fake
-        // yaw is `real_yaw` this tick, but the *next* tick's desync will
-        // rotate the frame, and the input system's next forwardmove is
-        // already queued in this tick's cmd. Re-project now.
-        if (aa.correct_movement && (move_fwd != 0.0f || move_side != 0.0f)) {
-            f32 nf, ns;
-            reproject_movement(0.0f, move_fwd, move_side, nf, ns); // d=0: no-op
-            cmd.forwardmove = nf;
-            cmd.sidemove    = ns;
+    // correct_movement helper: rotate the (forward, sidestep) intent by the
+    // tick's actual yaw delta (shortest arc) into the fake frame.
+    const auto correct_move = [&](f32 fake) {
+        if (!(aa.correct_movement && (move_fwd != 0.0f || move_side != 0.0f))) return;
+        const f32 d = norm_yaw(fake - real_yaw); // shortest arc, in (-180, 180]
+        f32 nf, ns;
+        reproject_movement(d, move_fwd, move_side, nf, ns);
+        cmd.forwardmove = nf;
+        cmd.sidemove    = ns;
+    };
+
+    // Post-shot desync: when on_shot fired this tick we committed the real
+    // yaw to the wire. The next ticks must re-assert the fake so the
+    // resolver's lockout reads against a desynced pose history. Counter is
+    // in ticks; it arms to 4 (a short window — enough to flip the
+    // resolver's state, short enough that the server's pose history still
+    // trusts the real shot) and decays by one per tick while armed.
+    {
+        static i32 s_postshot_ticks = 0;
+        if (on_shot) {
+            s_postshot_ticks = 4;
         }
-        return;
+        const bool postshot_window = s_postshot_ticks > 0;
+        if (postshot_window) --s_postshot_ticks;
+        // The on-shot tick: commit the real angle.
+        if (on_shot) {
+            g_last_real_yaw = real_yaw;
+            g_last_fake_yaw = real_yaw;
+            cmd.viewangles[0] = real_pitch; // no fake pitch on the shot itself
+            cmd.viewangles[1] = real_yaw;
+            correct_move(real_yaw);
+            return;
+        }
+        // Post-shot window: re-assert the fake for the desync.
+        if (postshot_window && aa.on_shot) {
+            const f32 fake = norm_yaw(real_yaw + jitter_yaw(s));
+            g_last_real_yaw = real_yaw;
+            g_last_fake_yaw = fake;
+            cmd.viewangles[0] = real_pitch - aa.jitter_range; // "else down" per the shot-pitch mode
+            cmd.viewangles[1] = fake;
+            correct_move(fake);
+            return;
+        }
     }
 
     f32 fake_yaw;
-    // Backstab avoidance: when an enemy is within 350u, aim the fake
-    // yaw at them instead of face-away. The resolver's committed yaw
-    // for that enemy is the target direction (we want the server to
-    // think we're facing the threat, not its back).
+
+    // Backstab avoidance: when a *knife* enemy is within 350u and sits
+    // behind our back (our view yaw faces >120° away from it), rotate the
+    // fake yaw to face them so the server resolves a backstab on us. The
+    // backstab damage table is the incentive. No knife enemy in range, or
+    // we're already facing it: fall through to the normal AA mode.
     if (aa.backstab_avoid) {
         EnemyEntry near{};
-        if (nearest_enemy_in(b, 350.0f, me, &near)) {
+        if (nearest_knife_enemy_in(b, 350.0f, me, &near)) {
             const f32 tx = near.pos[0] - me.x;
             const f32 ty = near.pos[1] - me.y;
-            fake_yaw = std::atan2f(ty, tx) * RAD2DEG;
-            g_last_real_yaw = real_yaw;
-            g_last_fake_yaw = fake_yaw;
-            cmd.viewangles[0] = pitch_for_mode(aa.pitch_mode, shot_pitch);
-            cmd.viewangles[1] = norm_yaw(fake_yaw);
-            // Movement correction into the backstab-aim frame.
-            if (aa.correct_movement && (move_fwd != 0.0f || move_side != 0.0f)) {
-                const f32 d = norm_yaw(fake_yaw - real_yaw);
-                f32 nf, ns;
-                reproject_movement(d, move_fwd, move_side, nf, ns);
-                cmd.forwardmove = nf;
-                cmd.sidemove    = ns;
+            const f32 toward = std::atan2f(ty, tx) * RAD2DEG;
+            const f32 behind = std::fabs(norm_yaw(toward - real_yaw)); // 0..180
+            if (behind > 120.0f) {
+                fake_yaw = norm_yaw(toward);
+                g_last_real_yaw = real_yaw;
+                g_last_fake_yaw = fake_yaw;
+                cmd.viewangles[0] = pitch_for_mode(aa.pitch_mode, real_pitch, false, aa.jitter_range);
+                cmd.viewangles[1] = fake_yaw;
+                correct_move(fake_yaw);
+                return;
             }
-            return;
         }
     }
 
     switch (aa.mode) {
     case 1: // spin
     {
-        g_spin_phase += aa.spin_speed * 3.5f * 64.0f; // 3.5°/tick at speed 1
+        g_spin_phase += aa.spin_speed * 3.5f; // 3.5 deg/tick at speed 1
         fake_yaw = norm_yaw(real_yaw + g_spin_phase);
         break;
     }
@@ -244,21 +283,16 @@ void run(UserCmdRef& cmd, const BridgeSnapshot& b, Settings& s) {
     }
     }
 
-    cmd.viewangles[0] = pitch_for_mode(aa.pitch_mode, shot_pitch);
+    cmd.viewangles[0] = pitch_for_mode(aa.pitch_mode, real_pitch, false, aa.jitter_range);
     cmd.viewangles[1] = fake_yaw;
 
     // correct_movement: re-project the input system's forward/left move
     // from the real angle frame into the fake angle frame so the player
     // moves where they *intended* even though the server sees a
     // rotated pose. Without this the player "sidesteps" the direction
-    // they wanted to go, which is the classic desync-feel bug.
-    if (aa.correct_movement && (move_fwd != 0.0f || move_side != 0.0f)) {
-        const f32 d = norm_yaw(fake_yaw - real_yaw);
-        f32 nf, ns;
-        reproject_movement(d, move_fwd, move_side, nf, ns);
-        cmd.forwardmove = nf;
-        cmd.sidemove    = ns;
-    }
+    // they wanted to go, which is the classic desync-feel bug. The delta
+    // is this tick's actual rotation (shortest arc via norm_yaw).
+    correct_move(fake_yaw);
 
     g_last_real_yaw = real_yaw;
     g_last_fake_yaw = fake_yaw;
