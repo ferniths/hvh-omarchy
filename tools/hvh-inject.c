@@ -108,19 +108,20 @@ static uint64_t target_dlopen(pid_t pid) {
     }
 
     // dlopen's offset inside our own libc == the target's.
-    static void* ours = (void*)dlsym(RTLD_DEFAULT, "dlopen");
-    Dl_info info;
-    uint64_t off;
-    if (!dlsym(RTLD_DEFAULT, "dlopen")) {
-        fprintf(stderr, "dlsym dlopen failed\n");
-        exit(1);
+    {
+        void* ours = dlsym(RTLD_DEFAULT, "dlopen");
+        if (!ours) {
+            fprintf(stderr, "dlsym dlopen failed\n");
+            exit(1);
+        }
+        Dl_info info;
+        if (dladdr(ours, &info) == 0 || !info.dli_fbase) {
+            fprintf(stderr, "dladdr dlopen failed\n");
+            exit(1);
+        }
+        uint64_t off = (uint64_t)ours - (uint64_t)info.dli_fbase;
+        return libc_base + off;
     }
-    if (dladdr(ours, &info) == 0 || !info.dli_fbase) {
-        fprintf(stderr, "dladdr dlopen failed\n");
-        exit(1);
-    }
-    off = (uint64_t)ours - (uint64_t)info.dli_fbase;
-    return libc_base + off;
 }
 
 // Write 8 bytes at `addr` in the target (PTRACE_POKEDATA is 8B at a
