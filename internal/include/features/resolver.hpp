@@ -16,6 +16,7 @@
 #include "bridge.hpp"
 #include "usercmd_ref.hpp"
 #include "core/settings.hpp"
+#include "core/math.hpp"   // Vec3, norm_yaw, angle_diff
 
 namespace hvh::features::resolver {
 
